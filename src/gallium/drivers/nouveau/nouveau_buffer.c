@@ -11,6 +11,10 @@
 #include "nouveau_buffer.h"
 #include "nouveau_mm.h"
 
+#ifdef NVX_XP_WIN32_SHIMS
+#include <xf86drm.h>
+#endif
+
 struct nouveau_transfer {
    struct pipe_transfer base;
 
@@ -529,8 +533,17 @@ nouveau_buffer_transfer_flush_region(struct pipe_context *pipe,
    struct nouveau_transfer *tx = nouveau_transfer(transfer);
    struct nv04_resource *buf = nv04_resource(transfer->resource);
 
-   if (tx->map)
+   if (tx->map) {
+#ifdef NVX_XP_WIN32_SHIMS
+      if (buf->bo) {
+         struct nouveau_context *nv = nouveau_context(pipe);
+         struct nouveau_drm *drm = nouveau_drm(&nv->screen->device->object);
+         NvxXf86DrmMarkBufferDirtyRange(drm->fd, buf->bo->handle,
+            buf->offset + tx->base.box.x + box->x, box->width);
+      }
+#endif
       nouveau_transfer_write(nouveau_context(pipe), tx, box->x, box->width);
+   }
 
    util_range_add(&buf->base, &buf->valid_buffer_range,
                   tx->base.box.x + box->x,
@@ -557,8 +570,16 @@ nouveau_buffer_transfer_unmap(struct pipe_context *pipe,
 
    if (tx->base.usage & PIPE_MAP_WRITE) {
       if (!(tx->base.usage & PIPE_MAP_FLUSH_EXPLICIT)) {
-         if (tx->map)
+         if (tx->map) {
+#ifdef NVX_XP_WIN32_SHIMS
+            if (buf->bo) {
+               struct nouveau_drm *drm = nouveau_drm(&nv->screen->device->object);
+               NvxXf86DrmMarkBufferDirtyRange(drm->fd, buf->bo->handle,
+                  buf->offset + tx->base.box.x, tx->base.box.width);
+            }
+#endif
             nouveau_transfer_write(nv, tx, 0, tx->base.box.width);
+         }
 
          util_range_add(&buf->base, &buf->valid_buffer_range,
                         tx->base.box.x, tx->base.box.x + tx->base.box.width);
