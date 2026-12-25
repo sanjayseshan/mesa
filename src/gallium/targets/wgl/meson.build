@@ -13,7 +13,16 @@ wgl_def = custom_target(
 gallium_wgl_name = get_option('gallium-wgl-dll-name')
 libgallium_wgl = shared_library(
   gallium_wgl_name,
-  ['wgl.c'],
+  ['wgl.c', '../../../nvx/nvx_win32_xp_tick.c',
+   '../../../nvx/nvx_icd_trace.c',
+   '../../../nvx/nvx_winsys.c',
+   '../../../nvx/nvx_winsys_win32.c',
+   '../../../nvx/nvx_winsys_win9x.c',
+   '../../../nvx/nvx_nouveau_device.c',
+   '../../../nvx/nvx_nouveau_bo.c',
+   '../../../nvx/nvx_nouveau_pushbuf.c',
+   '../../../nvx/nvx_nouveau_screen.c',
+   '../../../nvx/nvx_wgl_bridge.c'],
   vs_module_defs : wgl_def,
   include_directories : [
     inc_include, inc_src, inc_mesa, inc_gallium, inc_gallium_aux, inc_wgl, inc_gallium_winsys, inc_gallium_winsys_sw, inc_gallium_drivers,
