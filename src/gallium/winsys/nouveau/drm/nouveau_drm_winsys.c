@@ -6,7 +6,6 @@
 #include "util/u_memory.h"
 #include "util/u_screen.h"
 
-#include "renderonly/renderonly.h"
 #include "nouveau_drm_public.h"
 
 #include "nouveau/nouveau_screen.h"
