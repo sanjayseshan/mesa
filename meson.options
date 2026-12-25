@@ -832,3 +832,12 @@ option(
                 'fallbacks (nvkmd/nvx/nvx_legacy_compat.c) into NVK on ' +
                 'Windows. Only for the i586 Win9x/NT4 NVK build.'
 )
+
+option(
+  'nvx-wgl-link-args',
+  type : 'array',
+  value : [],
+  description : 'NVX: extra linker arguments/objects for the Gallium WGL ' +
+                'ICD only (e.g. the Win98 pthread9x crtfix.o and ' +
+                '-lpthread, or the NT 4.0 user-mode compat object).'
+)

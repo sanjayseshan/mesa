@@ -1,7 +1,10 @@
 # Copyright © Microsoft Corporation
 # SPDX-License-Identifier: MIT
 
-gallium_wgl_link_args = []
+# NVX: extra link arguments for the WGL ICD only (Win98: pthread9x crtfix.o +
+# -lpthread; NT 4.0: the user-mode compat object). Kept out of the cross file
+# so they do not leak into Meson's compiler probes.
+gallium_wgl_link_args = get_option('nvx-wgl-link-args')
 
 wgl_def = custom_target(
   'gallium_wgl.def',
