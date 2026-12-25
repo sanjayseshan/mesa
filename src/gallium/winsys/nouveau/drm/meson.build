@@ -6,6 +6,7 @@ files_libnouveauwinsys = files(
   'nouveau.c',
   'nouveau_drm_public.h',
   'nouveau_drm_winsys.c',
+  'nvx_xf86drm.c',
 )
 
 libnouveauwinsys = static_library(
@@ -23,7 +24,7 @@ libnouveauwinsys = static_library(
     cc.get_supported_arguments('-Wno-gnu-variable-sized-type-not-at-end')
   ],
   gnu_symbol_visibility : 'hidden',
-  dependencies : [dep_libdrm, idep_mesautil, idep_nvidia_headers],
+  dependencies : [idep_mesautil, idep_nvidia_headers],
 )
 
 idep_libnouveauwinsys = declare_dependency(
