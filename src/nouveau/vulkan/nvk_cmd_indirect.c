@@ -1382,7 +1382,8 @@ nvk_CmdCopyMemoryIndirectKHR(VkCommandBuffer commandBuffer,
    }
 }
 
-void nvk_CmdCopyMemoryToImageIndirectKHR(VkCommandBuffer commandBuffer,
+VKAPI_ATTR void VKAPI_CALL
+nvk_CmdCopyMemoryToImageIndirectKHR(VkCommandBuffer commandBuffer,
       const VkCopyMemoryToImageIndirectInfoKHR* info)
 {
    /* Feature unimplemented */
