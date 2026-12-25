@@ -41,7 +41,7 @@ gm200_validate_sample_locations(struct nvc0_context *nvc0, unsigned ms)
    struct nvc0_screen *screen = nvc0->screen;
    unsigned grid_width, grid_height, hw_grid_width;
    uint8_t sample_locations[16][2];
-   unsigned cb[64];
+   unsigned cb[64] = {0};
    unsigned i, pixel, pixel_y, pixel_x, sample;
    uint32_t packed_locations[4] = {};
 
