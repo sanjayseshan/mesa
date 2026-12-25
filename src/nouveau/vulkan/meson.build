@@ -92,15 +92,32 @@ nvk_files = files(
   'nvk_wsi.h',
   'layers/nvk_app_workarounds.c',
   'layers/nvk_app_workarounds.h',
+  'nvkmd/nvkmd.c',
+  'nvkmd/nvkmd.h',
+)
+if host_machine.system() == 'windows'
+  nvk_files += files(
+    'nvkmd/nvx/nvkmd_nvx.c',
+    'nvkmd/nvx/nvkmd_nvx.h',
+    'nvkmd/nvx/nvkmd_nvx_glue.c',
+    '../../nvx/nvx_winsys.c',
+    '../../nvx/nvx_winsys_win32.c',
+    '../../nvx/nvx_winsys_win9x.c',
+    '../../nvx/nvx_win32_xp_tick.c',
+  )
+  if get_option('nvx-legacy-compat')
+    nvk_files += files('nvkmd/nvx/nvx_legacy_compat.c')
+  endif
+else
+  nvk_files += files(
   'nvkmd/nouveau/nvkmd_nouveau.h',
   'nvkmd/nouveau/nvkmd_nouveau_ctx.c',
   'nvkmd/nouveau/nvkmd_nouveau_dev.c',
   'nvkmd/nouveau/nvkmd_nouveau_mem.c',
   'nvkmd/nouveau/nvkmd_nouveau_pdev.c',
   'nvkmd/nouveau/nvkmd_nouveau_va.c',
-  'nvkmd/nvkmd.c',
-  'nvkmd/nvkmd.h',
-)
+  )
+endif
 
 nvkcl_files = files(
   'cl/nvk_query.cl',
@@ -164,7 +181,6 @@ nvk_deps = [
   idep_mesautil,
   idep_nouveau_cubin,
   idep_nouveau_mme,
-  idep_nouveau_ws,
   idep_nvidia_headers,
   idep_vulkan_runtime,
   idep_vulkan_runtime_headers,
@@ -173,6 +189,12 @@ nvk_deps = [
   idep_vulkan_wsi,
   idep_vulkan_wsi_headers,
 ]
+
+if host_machine.system() != 'windows'
+  nvk_deps += idep_nouveau_ws
+else
+  nvk_deps += declare_dependency(include_directories : include_directories('../winsys', '../../nvx'))
+endif
 
 nvk_include_directories = [
   fs.relative_to(meson.project_build_root(), meson.current_source_dir()),

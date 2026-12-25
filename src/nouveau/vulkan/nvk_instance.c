@@ -10,7 +10,9 @@
 
 #include "vulkan/wsi/wsi_common.h"
 
+#ifndef _WIN32
 #include "util/build_id.h"
+#endif
 #include "util/detect_os.h"
 #include "util/mesa-blake3.h"
 #include "util/os_misc.h"
@@ -164,7 +166,18 @@ nvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
    instance->vk.physical_devices.try_create_for_drm =
       nvk_create_drm_physical_device;
    instance->vk.physical_devices.destroy = nvk_physical_device_destroy;
+#ifdef _WIN32
+   instance->vk.physical_devices.enumerate = nvk_nvx_enumerate_physical_devices;
+#endif
 
+#ifdef _WIN32
+   {
+      /* No ELF build-id on PE images: key the pipeline cache on the build stamp. */
+      static const char stamp[] = "nvk-nvx " __DATE__ " " __TIME__;
+      STATIC_ASSERT(sizeof(instance->driver_build_sha) == BLAKE3_KEY_LEN);
+      _mesa_blake3_compute(stamp, sizeof(stamp) - 1, instance->driver_build_sha);
+   }
+#else
    const struct build_id_note *note =
       build_id_find_nhdr_for_addr(nvk_CreateInstance);
    if (!note) {
@@ -182,6 +195,7 @@ nvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
 
    STATIC_ASSERT(sizeof(instance->driver_build_sha) == BLAKE3_KEY_LEN);
    copy_build_id_to_sha1(instance->driver_build_sha, note);
+#endif /* _WIN32 */
 
    *pInstance = nvk_instance_to_handle(instance);
    return VK_SUCCESS;

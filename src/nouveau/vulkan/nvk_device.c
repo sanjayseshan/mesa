@@ -1,3 +1,9 @@
+#ifdef _WIN32
+extern void nvx_nvk_log(const char *, long, long);
+#define NVXD(l, r) nvx_nvk_log("CreateDevice line/result", (l), (r))
+#else
+#define NVXD(l, r) ((void)0)
+#endif
 /*
  * Copyright © 2022 Collabora Ltd. and Red Hat Inc.
  * SPDX-License-Identifier: MIT
@@ -241,7 +247,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
 
    result = vk_device_init(&dev->vk, &pdev->vk, NULL, pCreateInfo, pAllocator);
    if (result != VK_SUCCESS)
-      goto fail_alloc;
+      { NVXD(__LINE__, (long)result); goto fail_alloc; }
 
    init_dispatch_tables(dev);
 
@@ -255,7 +261,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
    if (queue_count > 0) {
       result = nvkmd_pdev_create_dev(pdev->nvkmd, &pdev->vk.base, &dev->nvkmd);
       if (result != VK_SUCCESS)
-         goto fail_init;
+         { NVXD(__LINE__, (long)result); goto fail_init; }
 
       vk_device_set_drm_fd(&dev->vk, nvkmd_dev_get_drm_fd(dev->nvkmd));
       dev->vk.command_buffer_ops = &nvk_cmd_buffer_ops;
@@ -265,13 +271,13 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
 
       result = nvk_upload_queue_init(dev, &dev->upload);
       if (result != VK_SUCCESS)
-         goto fail_nvkmd;
+         { NVXD(__LINE__, (long)result); goto fail_nvkmd; }
 
       result = nvkmd_dev_alloc_mapped_mem(dev->nvkmd, &pdev->vk.base,
                                           0x1000, 0, NVKMD_MEM_LOCAL,
                                           NVKMD_MEM_MAP_WR, &dev->zero_page);
       if (result != VK_SUCCESS)
-         goto fail_upload;
+         { NVXD(__LINE__, (long)result); goto fail_upload; }
 
       memset(dev->zero_page->map, 0, 0x1000);
       nvkmd_mem_sync_map_to_gpu(dev->zero_page, 0, 0x1000);
@@ -281,7 +287,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                                          sizeof(struct nil_descriptor),
                                          1024, 1024 * 1024);
       if (result != VK_SUCCESS)
-         goto fail_zero_page;
+         { NVXD(__LINE__, (long)result); goto fail_zero_page; }
 
       /* Reserve the descriptor at offset 0 to be the null descriptor */
       const struct nil_descriptor null_desc =
@@ -298,7 +304,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                                          8 * 4 /* tsc entry size */,
                                          4096, 4096);
       if (result != VK_SUCCESS)
-         goto fail_images;
+         { NVXD(__LINE__, (long)result); goto fail_images; }
 
       /* On Kepler and earlier, TXF takes a sampler but SPIR-V defines it as
        * not taking one so we need to reserve one at device create time.  If
@@ -321,7 +327,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
           nvk_use_edb_buffer_views(pdev)) {
          result = nvk_edb_bview_cache_init(dev, &dev->edb_bview_cache);
          if (result != VK_SUCCESS)
-            goto fail_samplers;
+            { NVXD(__LINE__, (long)result); goto fail_samplers; }
       }
 
       /* If we have a full BAR, go ahead and do shader uploads on the CPU.
@@ -338,21 +344,21 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                              2048 /* overalloc */,
                              pdev->info.cls_eng3d < VOLTA_A);
       if (result != VK_SUCCESS)
-         goto fail_edb_bview_cache;
+         { NVXD(__LINE__, (long)result); goto fail_edb_bview_cache; }
 
       result = nvk_heap_init(dev, &dev->event_heap,
                              NVKMD_MEM_LOCAL | NVKMD_MEM_COHERENT,
                              NVKMD_MEM_MAP_WR,
                              0 /* overalloc */, false /* contiguous */);
       if (result != VK_SUCCESS)
-         goto fail_shader_heap;
+         { NVXD(__LINE__, (long)result); goto fail_shader_heap; }
 
       if (pdev->info.cls_eng3d < MAXWELL_B) {
          result = nvk_heap_init(dev, &dev->qmd_heap,
                                 NVKMD_MEM_LOCAL, NVKMD_MEM_MAP_WR,
                                 0 /* overalloc */, false /* contiguous */);
          if (result != VK_SUCCESS)
-            goto fail_event_heap;
+            { NVXD(__LINE__, (long)result); goto fail_event_heap; }
       }
 
       nvk_slm_area_init(&dev->slm);
@@ -364,14 +370,14 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                                       256 * 1024, 0, NVKMD_MEM_LOCAL,
                                       &dev->vab_memory);
          if (result != VK_SUCCESS)
-            goto fail_slm;
+            { NVXD(__LINE__, (long)result); goto fail_slm; }
       }
 
       for (unsigned i = 0; i < pCreateInfo->queueCreateInfoCount; i++) {
          for (unsigned q = 0; q < pCreateInfo->pQueueCreateInfos[i].queueCount; q++) {
             result = nvk_queue_create(dev, &pCreateInfo->pQueueCreateInfos[i], q);
             if (result != VK_SUCCESS)
-               goto fail_queues;
+               { NVXD(__LINE__, (long)result); goto fail_queues; }
          }
       }
    }
@@ -382,23 +388,24 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
    dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL);
    if (dev->vk.mem_cache == NULL) {
       result = VK_ERROR_OUT_OF_HOST_MEMORY;
-      goto fail_queues;
+      { NVXD(__LINE__, (long)result); goto fail_queues; }
    }
 
    if (queue_count > 0) {
       result = nvk_device_init_meta(dev);
       if (result != VK_SUCCESS)
-         goto fail_mem_cache;
+         { NVXD(__LINE__, (long)result); goto fail_mem_cache; }
    }
 
    if (queue_count > 0 && NAK_CAN_PRINTF) {
       result = nvk_init_printf(dev);
       if (result != VK_SUCCESS)
-         goto fail_mem_cache;
+         { NVXD(__LINE__, (long)result); goto fail_mem_cache; }
    }
 
    *pDevice = nvk_device_to_handle(dev);
 
+   NVXD(-1, 0);
    return VK_SUCCESS;
 
 fail_mem_cache:

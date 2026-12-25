@@ -98,6 +98,7 @@ VkResult nvk_create_drm_physical_device(struct vk_instance *vk_instance,
                                         struct vk_physical_device **pdev_out);
 
 void nvk_physical_device_destroy(struct vk_physical_device *vk_device);
+VkResult nvk_nvx_enumerate_physical_devices(struct vk_instance *vk_instance);
 
 VkExtent2D nvk_max_shading_rate(const struct nvk_physical_device *pdev,
                                 VkSampleCountFlagBits samples);
