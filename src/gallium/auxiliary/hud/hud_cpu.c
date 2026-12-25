@@ -65,6 +65,13 @@ get_cpu_stats(unsigned cpu_index, uint64_t *busy_time, uint64_t *total_time)
 {
    SYSTEM_INFO sysInfo;
    FILETIME ftNow, ftCreation, ftExit, ftKernel, ftUser;
+#if defined(NVX_WIN98_DIOC)
+   /* Win9x does not implement GetProcessTimes; leave CPU HUD unavailable. */
+   (void)cpu_index;
+   (void)busy_time;
+   (void)total_time;
+   return false;
+#endif
 
    GetSystemInfo(&sysInfo);
    assert(sysInfo.dwNumberOfProcessors >= 1);
