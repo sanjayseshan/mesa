@@ -67,6 +67,13 @@ atexit_handler(void)
 {
    struct util_queue *iter;
 
+#ifdef _WIN32
+   { /* nvx_win9x: no thread joins at Win9x process exit */
+      extern __declspec(dllimport) unsigned long __stdcall GetVersion(void);
+      if (GetVersion() & 0x80000000UL)
+         return;
+   }
+#endif
    mtx_lock(&exit_mutex);
    /* Wait for all queues to assert idle. */
    LIST_FOR_EACH_ENTRY(iter, &queue_list, head) {

@@ -486,7 +486,11 @@ zink_resource_image_barrier(struct zink_context *ctx, struct zink_resource *res,
       if (cdt->swapchain->num_acquires && res->obj->dt_idx != UINT32_MAX) {
          cdt->swapchain->images[res->obj->dt_idx].layout = res->layout;
       }
-   } else if (res->obj->exportable) {
+   } else if (res->obj->exportable
+#ifdef _WIN32
+              && false /* nvx: no dma-buf/sync-file exports on Windows */
+#endif
+              ) {
       struct pipe_resource *pres = NULL;
       bool found = false;
       _mesa_set_search_or_add(&ctx->bs->dmabuf_exports, res, &found);

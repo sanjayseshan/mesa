@@ -31,6 +31,9 @@
 
 #include "zink_context.h"
 #include "zink_bo.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "zink_resource.h"
 #include "zink_screen.h"
 #include "util/u_hash_table.h"
@@ -1391,6 +1394,10 @@ zink_bo_init(struct zink_screen *screen)
    for (uint32_t i = 0; i < screen->info.mem_props.memoryHeapCount; ++i)
       total_mem += screen->info.mem_props.memoryHeaps[i].size;
    /* Create managers. */
+#ifdef _WIN32
+   if (GetVersion() & 0x80000000u)
+      total_mem = MIN2(total_mem, 192ull * 1024 * 1024); /* /8 -> 24 MB cache */
+#endif
    pb_cache_init(&screen->pb.bo_cache, screen->info.mem_props.memoryTypeCount,
                  500000, 2.0f, 0,
                  total_mem / 8, offsetof(struct zink_bo, cache_entry), screen,
