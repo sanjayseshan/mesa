@@ -844,7 +844,7 @@ nvc0_screen_create(struct nouveau_device *dev)
     * TODO: could this be higher on Fermi?
     */
    if (dev->chipset >= 0xe0)
-      screen->base.transfer_pushbuf_threshold = 1024;
+      screen->base.transfer_pushbuf_threshold = 32768;
 
    screen->base.vidmem_bindings |= PIPE_BIND_CONSTANT_BUFFER |
       PIPE_BIND_SHADER_BUFFER |
