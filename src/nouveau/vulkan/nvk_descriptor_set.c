@@ -649,6 +649,7 @@ nvk_CreateDescriptorPool(VkDevice _device,
     */
    mem_size += nvk_min_cbuf_alignment(&pdev->info) * pCreateInfo->maxSets;
 
+   util_vma_heap_init(&pool->heap, 0, 0); /* nvx: empty heap for the error paths */
    if (mem_size > 0) {
       if (pCreateInfo->flags & VK_DESCRIPTOR_POOL_CREATE_HOST_ONLY_BIT_EXT) {
          pool->host_mem = vk_zalloc2(&dev->vk.alloc, pAllocator, mem_size,

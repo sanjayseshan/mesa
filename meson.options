@@ -839,3 +839,12 @@ option(
   value : false,
   description : 'Build virtgpu_kumquat (only useful with gfxstream currently)'
 )
+
+option(
+  'nvx-legacy-compat',
+  type : 'boolean',
+  value : false,
+  description : 'NVX: link the Win9x/NT 4.0 kernel32/user32 import ' +
+                'fallbacks (nvkmd/nvx/nvx_legacy_compat.c) into NVK on ' +
+                'Windows. Only for the i586 Win9x/NT4 NVK build.'
+)

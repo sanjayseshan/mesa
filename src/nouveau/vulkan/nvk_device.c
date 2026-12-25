@@ -1,3 +1,9 @@
+#ifdef _WIN32
+extern void nvx_nvk_log(const char *, long, long);
+#define NVXD(l, r) nvx_nvk_log("CreateDevice line/result", (l), (r))
+#else
+#define NVXD(l, r) ((void)0)
+#endif
 /*
  * Copyright © 2022 Collabora Ltd. and Red Hat Inc.
  * SPDX-License-Identifier: MIT
@@ -134,16 +140,16 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                  const VkAllocationCallbacks *pAllocator,
                  VkDevice *pDevice)
 {
-   VK_FROM_HANDLE(nvk_physical_device, pdev, physicalDevice);
-   VkResult result = VK_ERROR_OUT_OF_HOST_MEMORY;
-   struct nvk_device *dev;
+   VK_FROM_HANDLE(nvk_physical_device, pdev, physicalDevice); NVXD(__LINE__, 0);
+   VkResult result = VK_ERROR_OUT_OF_HOST_MEMORY; NVXD(__LINE__, 0);
+   struct nvk_device *dev; NVXD(__LINE__, 0);
 
    dev = vk_zalloc2(&pdev->vk.instance->alloc, pAllocator,
                     sizeof(*dev), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
    if (!dev)
       return vk_error(pdev, VK_ERROR_OUT_OF_HOST_MEMORY);
 
-   struct vk_device_dispatch_table dispatch_table;
+   struct vk_device_dispatch_table dispatch_table; NVXD(__LINE__, 0);
    vk_device_dispatch_table_from_entrypoints(&dispatch_table,
                                              &nvk_device_entrypoints, true);
    vk_device_dispatch_table_from_entrypoints(&dispatch_table,
@@ -152,54 +158,54 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
    result = vk_device_init(&dev->vk, &pdev->vk, &dispatch_table,
                            pCreateInfo, pAllocator);
    if (result != VK_SUCCESS)
-      goto fail_alloc;
+      { NVXD(__LINE__, (long)result); goto fail_alloc; }
 
-   dev->vk.shader_ops = &nvk_device_shader_ops;
+   dev->vk.shader_ops = &nvk_device_shader_ops; NVXD(__LINE__, 0);
 
-   result = nvkmd_pdev_create_dev(pdev->nvkmd, &pdev->vk.base, &dev->nvkmd);
+   result = nvkmd_pdev_create_dev(pdev->nvkmd, &pdev->vk.base, &dev->nvkmd); NVXD(__LINE__, 0);
    if (result != VK_SUCCESS)
-      goto fail_init;
+      { NVXD(__LINE__, (long)result); goto fail_init; }
 
-   vk_device_set_drm_fd(&dev->vk, nvkmd_dev_get_drm_fd(dev->nvkmd));
-   dev->vk.command_buffer_ops = &nvk_cmd_buffer_ops;
+   vk_device_set_drm_fd(&dev->vk, nvkmd_dev_get_drm_fd(dev->nvkmd)); NVXD(__LINE__, 0);
+   dev->vk.command_buffer_ops = &nvk_cmd_buffer_ops; NVXD(__LINE__, 0);
 
-   dev->vk.get_timestamp = nvk_device_get_timestamp;
+   dev->vk.get_timestamp = nvk_device_get_timestamp; NVXD(__LINE__, 0);
 
-   result = nvk_upload_queue_init(dev, &dev->upload);
+   result = nvk_upload_queue_init(dev, &dev->upload); NVXD(__LINE__, 0);
    if (result != VK_SUCCESS)
-      goto fail_nvkmd;
+      { NVXD(__LINE__, (long)result); goto fail_nvkmd; }
 
    result = nvkmd_dev_alloc_mapped_mem(dev->nvkmd, &pdev->vk.base,
                                        0x1000, 0, NVKMD_MEM_LOCAL,
                                        NVKMD_MEM_MAP_WR, &dev->zero_page);
    if (result != VK_SUCCESS)
-      goto fail_upload;
+      { NVXD(__LINE__, (long)result); goto fail_upload; }
 
-   memset(dev->zero_page->map, 0, 0x1000);
-   nvkmd_mem_unmap(dev->zero_page, 0);
+   memset(dev->zero_page->map, 0, 0x1000); NVXD(__LINE__, 0);
+   nvkmd_mem_unmap(dev->zero_page, 0); NVXD(__LINE__, 0);
 
    result = nvk_descriptor_table_init(dev, &dev->images,
                                       sizeof(struct nil_descriptor),
                                       1024, 1024 * 1024);
    if (result != VK_SUCCESS)
-      goto fail_zero_page;
+      { NVXD(__LINE__, (long)result); goto fail_zero_page; }
 
    /* Reserve the descriptor at offset 0 to be the null descriptor */
    const struct nil_descriptor null_desc =
       nil_null_descriptor(&pdev->info, dev->zero_page->va->addr);
 
-   ASSERTED uint32_t null_image_index;
+   ASSERTED uint32_t null_image_index; NVXD(__LINE__, 0);
    result = nvk_descriptor_table_add(dev, &dev->images,
                                      &null_desc, sizeof(null_desc),
                                      &null_image_index);
-   assert(result == VK_SUCCESS);
-   assert(null_image_index == 0);
+   assert(result == VK_SUCCESS); NVXD(__LINE__, 0);
+   assert(null_image_index == 0); NVXD(__LINE__, 0);
 
    result = nvk_descriptor_table_init(dev, &dev->samplers,
                                       8 * 4 /* tsc entry size */,
                                       4096, 4096);
    if (result != VK_SUCCESS)
-      goto fail_images;
+      { NVXD(__LINE__, (long)result); goto fail_images; }
 
    /* On Kepler and earlier, TXF takes a sampler but SPIR-V defines it as not
     * taking one so we need to reserve one at device create time.  If we do so
@@ -221,7 +227,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
        nvk_use_edb_buffer_views(pdev)) {
       result = nvk_edb_bview_cache_init(dev, &dev->edb_bview_cache);
       if (result != VK_SUCCESS)
-         goto fail_samplers;
+         { NVXD(__LINE__, (long)result); goto fail_samplers; }
    }
 
    /* If we have a full BAR, go ahead and do shader uploads on the CPU.
@@ -230,7 +236,7 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
     * Also, the I-cache pre-fetches and NVIDIA has informed us
     * overallocating shaders BOs by 2K is sufficient.
     */
-   enum nvkmd_mem_map_flags shader_map_flags = 0;
+   enum nvkmd_mem_map_flags shader_map_flags = 0; NVXD(__LINE__, 0);
    if (pdev->info.bar_size_B >= pdev->info.vram_size_B)
       shader_map_flags = NVKMD_MEM_MAP_WR;
    result = nvk_heap_init(dev, &dev->shader_heap,
@@ -238,23 +244,23 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                           2048 /* overalloc */,
                           pdev->info.cls_eng3d < VOLTA_A);
    if (result != VK_SUCCESS)
-      goto fail_edb_bview_cache;
+      { NVXD(__LINE__, (long)result); goto fail_edb_bview_cache; }
 
    result = nvk_heap_init(dev, &dev->event_heap,
                           NVKMD_MEM_LOCAL, NVKMD_MEM_MAP_WR,
                           0 /* overalloc */, false /* contiguous */);
    if (result != VK_SUCCESS)
-      goto fail_shader_heap;
+      { NVXD(__LINE__, (long)result); goto fail_shader_heap; }
 
    if (pdev->info.cls_eng3d < MAXWELL_B) {
       result = nvk_heap_init(dev, &dev->qmd_heap,
                              NVKMD_MEM_LOCAL, NVKMD_MEM_MAP_WR,
                              0 /* overalloc */, false /* contiguous */);
       if (result != VK_SUCCESS)
-         goto fail_event_heap;
+         { NVXD(__LINE__, (long)result); goto fail_event_heap; }
    }
 
-   nvk_slm_area_init(&dev->slm);
+   nvk_slm_area_init(&dev->slm); NVXD(__LINE__, 0);
 
    if (pdev->info.cls_eng3d >= FERMI_A &&
        pdev->info.cls_eng3d < MAXWELL_A) {
@@ -263,63 +269,64 @@ nvk_CreateDevice(VkPhysicalDevice physicalDevice,
                                    256 * 1024, 0, NVKMD_MEM_LOCAL,
                                    &dev->vab_memory);
       if (result != VK_SUCCESS)
-         goto fail_slm;
+         { NVXD(__LINE__, (long)result); goto fail_slm; }
    }
 
    result = nvk_queue_init(dev, &dev->queue,
                            &pCreateInfo->pQueueCreateInfos[0], 0);
    if (result != VK_SUCCESS)
-      goto fail_vab_memory;
+      { NVXD(__LINE__, (long)result); goto fail_vab_memory; }
 
    struct vk_pipeline_cache_create_info cache_info = {
       .weak_ref = true,
-   };
-   dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL);
+   }; NVXD(__LINE__, 0);
+   dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL); NVXD(__LINE__, 0);
    if (dev->vk.mem_cache == NULL) {
       result = VK_ERROR_OUT_OF_HOST_MEMORY;
-      goto fail_queue;
+      { NVXD(__LINE__, (long)result); goto fail_queue; }
    }
 
-   result = nvk_device_init_meta(dev);
+   result = nvk_device_init_meta(dev); NVXD(__LINE__, 0);
    if (result != VK_SUCCESS)
-      goto fail_mem_cache;
+      { NVXD(__LINE__, (long)result); goto fail_mem_cache; }
 
-   *pDevice = nvk_device_to_handle(dev);
+   *pDevice = nvk_device_to_handle(dev); NVXD(__LINE__, 0);
 
-   return VK_SUCCESS;
+   NVXD(-1, 0); NVXD(__LINE__, 0);
+   return VK_SUCCESS; NVXD(__LINE__, 0);
 
 fail_mem_cache:
-   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
+   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL); NVXD(__LINE__, 0);
 fail_queue:
-   nvk_queue_finish(dev, &dev->queue);
+   nvk_queue_finish(dev, &dev->queue); NVXD(__LINE__, 0);
 fail_vab_memory:
    if (dev->vab_memory)
       nvkmd_mem_unref(dev->vab_memory);
 fail_slm:
-   nvk_slm_area_finish(&dev->slm);
+   nvk_slm_area_finish(&dev->slm); NVXD(__LINE__, 0);
    if (pdev->info.cls_eng3d < MAXWELL_B)
       nvk_heap_finish(dev, &dev->qmd_heap);
 fail_event_heap:
-   nvk_heap_finish(dev, &dev->event_heap);
+   nvk_heap_finish(dev, &dev->event_heap); NVXD(__LINE__, 0);
 fail_shader_heap:
-   nvk_heap_finish(dev, &dev->shader_heap);
+   nvk_heap_finish(dev, &dev->shader_heap); NVXD(__LINE__, 0);
 fail_edb_bview_cache:
-   nvk_edb_bview_cache_finish(dev, &dev->edb_bview_cache);
+   nvk_edb_bview_cache_finish(dev, &dev->edb_bview_cache); NVXD(__LINE__, 0);
 fail_samplers:
-   nvk_descriptor_table_finish(dev, &dev->samplers);
+   nvk_descriptor_table_finish(dev, &dev->samplers); NVXD(__LINE__, 0);
 fail_images:
-   nvk_descriptor_table_finish(dev, &dev->images);
+   nvk_descriptor_table_finish(dev, &dev->images); NVXD(__LINE__, 0);
 fail_zero_page:
-   nvkmd_mem_unref(dev->zero_page);
+   nvkmd_mem_unref(dev->zero_page); NVXD(__LINE__, 0);
 fail_upload:
-   nvk_upload_queue_finish(dev, &dev->upload);
+   nvk_upload_queue_finish(dev, &dev->upload); NVXD(__LINE__, 0);
 fail_nvkmd:
-   nvkmd_dev_destroy(dev->nvkmd);
+   nvkmd_dev_destroy(dev->nvkmd); NVXD(__LINE__, 0);
 fail_init:
-   vk_device_finish(&dev->vk);
+   vk_device_finish(&dev->vk); NVXD(__LINE__, 0);
 fail_alloc:
-   vk_free(&dev->vk.alloc, dev);
-   return result;
+   vk_free(&dev->vk.alloc, dev); NVXD(__LINE__, 0);
+   return result; NVXD(__LINE__, 0);
 }
 
 VKAPI_ATTR void VKAPI_CALL
