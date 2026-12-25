@@ -68,6 +68,27 @@ bool zink_tracing = false;
 #if DETECT_OS_WINDOWS
 #include <io.h>
 #define VK_LIBNAME "vulkan-1.dll"
+#ifdef NVX_NVK_DLL
+/* NVX: Zink screen creation trace (C:\nvx_zink_trace.log): the failing
+ * site is the source line of the failure. */
+static void nvx_zfail(int site)
+{
+   FILE *f = fopen("C:\\nvx_zink_trace.log", "a");
+   if (f) { fprintf(f, "zink_internal_create_screen failure site %d\n", site); fclose(f); }
+}
+static void nvx_zstage(int line)
+{
+   FILE *f = fopen("C:\\nvx_zink_trace.log", "a");
+   if (f) { fprintf(f, "zs %d\n", line); fclose(f); }
+}
+#else
+#define nvx_zfail(x) ((void)0)
+#define nvx_zstage(x) ((void)0)
+#endif
+#ifdef NVX_STATIC_NVK
+extern VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance, const char *);
+extern VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_common_GetDeviceProcAddr(VkDevice, const char *);
+#endif
 #else
 #include <unistd.h>
 #if DETECT_OS_APPLE
@@ -3484,14 +3505,14 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
 {
    if (os_get_option("ZINK_USE_LAVAPIPE")) {
       mesa_loge("ZINK_USE_LAVAPIPE is obsolete. Use LIBGL_ALWAYS_SOFTWARE\n");
-      return NULL;
+      { nvx_zfail(__LINE__); return NULL; }
    }
 
    struct zink_screen *screen = rzalloc(NULL, struct zink_screen);
    if (!screen) {
       if (!config || !config->driver_name_is_inferred)
          mesa_loge("ZINK: failed to allocate screen");
-      return NULL;
+      { nvx_zfail(__LINE__); return NULL; }
    }
 
    screen->driver_name_is_inferred = config && config->driver_name_is_inferred;
@@ -3513,20 +3534,38 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
 
    u_trace_state_init();
 
+   nvx_zstage(__LINE__);
+#if defined(NVX_STATIC_NVK)
+   screen->loader_lib = NULL;
+   screen->vk_GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)vk_icdGetInstanceProcAddr;
+   screen->vk_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)vk_common_GetDeviceProcAddr;
+#elif defined(NVX_NVK_DLL)
+   /* No Vulkan loader on 98/NT4/XP: load the NVK ICD DLL directly. */
+   screen->loader_lib = util_dl_open(NVX_NVK_DLL);
+   if (!screen->loader_lib) {
+      mesa_loge("ZINK: failed to load " NVX_NVK_DLL);
+      { nvx_zfail(__LINE__); goto fail; }
+   }
+   screen->vk_GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vk_icdGetInstanceProcAddr");
+   /* real vkGetDeviceProcAddr is resolved through the instance once it exists */
+   screen->vk_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)screen->vk_GetInstanceProcAddr;
+#else
    screen->loader_lib = util_dl_open(VK_LIBNAME);
    if (!screen->loader_lib) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to load "VK_LIBNAME);
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    screen->vk_GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vkGetInstanceProcAddr");
    screen->vk_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vkGetDeviceProcAddr");
+#endif
+   nvx_zstage(__LINE__);
    if (!screen->vk_GetInstanceProcAddr ||
        !screen->vk_GetDeviceProcAddr) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to get proc address");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    if (config) {
@@ -3549,7 +3588,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
        * to create another instance on subsequent calls.
        */
       simple_mtx_unlock(&instance_lock);
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
    screen->instance = instance;
    screen->instance_info = &instance_info;
@@ -3560,10 +3599,16 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
           !screen->instance_info->have_layer_LUNARG_standard_validation) {
          if (!screen->driver_name_is_inferred)
             mesa_loge("Failed to load validation layer");
-         goto fail;
+         { nvx_zfail(__LINE__); goto fail; }
       }
    }
 
+#ifdef NVX_NVK_DLL
+   screen->vk_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)screen->vk_GetInstanceProcAddr(screen->instance, "vkGetDeviceProcAddr");
+   if (!screen->vk_GetDeviceProcAddr)
+      { nvx_zfail(__LINE__); goto fail; }
+#endif
+   nvx_zstage(__LINE__);
    vk_instance_uncompacted_dispatch_table_load(&screen->vk.instance,
                                                 screen->vk_GetInstanceProcAddr,
                                                 screen->instance);
@@ -3583,11 +3628,12 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    if (screen->pdev == VK_NULL_HANDLE) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to choose pdev");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
    screen->is_cpu = screen->info.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
 
    update_queue_props(screen);
+   nvx_zstage(__LINE__);
 
    screen->have_X8_D24_UNORM_PACK32 = zink_is_depth_format_supported(screen,
                                               VK_FORMAT_X8_D24_UNORM_PACK32);
@@ -3600,17 +3646,17 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    if (!zink_get_physical_device_info(screen)) {
       if (!screen->driver_name_is_inferred)
          debug_printf("ZINK: failed to detect features\n");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    if (!screen->info.rb2_feats.nullDescriptor) {
       mesa_loge("Zink requires the nullDescriptor feature of KHR/EXT robustness2.");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    if (zink_set_driver_strings(screen)) {
       mesa_loge("ZINK: failed to set driver strings\n");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    memset(&screen->heap_map, UINT8_MAX, sizeof(screen->heap_map));
@@ -3658,21 +3704,21 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    if (screen->threaded_submit && !util_queue_init(&screen->flush_queue, "zfq", 8, 1, UTIL_QUEUE_INIT_RESIZE_IF_FULL, screen)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("zink: Failed to create flush queue.\n");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    zink_internal_setup_moltenvk(screen);
    if (!screen->info.have_KHR_timeline_semaphore && !screen->info.feats12.timelineSemaphore) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("zink: KHR_timeline_semaphore is required");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    /* Reject IMG blobs with DDK below 24.1@6554834 if not forced */
    if (zink_driverid(screen) == VK_DRIVER_ID_IMAGINATION_PROPRIETARY && screen->info.props.driverVersion < 6554834) {
       debug_printf("zink: Imagination proprietary driver is too old to be supported, expect failure\n");
       if (screen->driver_name_is_inferred)
-         goto fail;
+         { nvx_zfail(__LINE__); goto fail; }
    }
 
    if (zink_debug & ZINK_DEBUG_MEM) {
@@ -3687,7 +3733,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
 
    struct zink_device *zdev = zink_create_logical_device(screen);
    if (!zdev->dev)
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    screen->dev = zdev->dev;
    screen->queue_lock = &zdev->queue_lock;
 
@@ -3696,6 +3742,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
                                              screen->dev);
 
    init_queue(screen);
+   nvx_zstage(__LINE__);
 
    zink_verify_device_extensions(screen);
 
@@ -3722,7 +3769,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    }
 
    if (screen->info.have_EXT_calibrated_timestamps && !check_have_device_time(screen))
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
 
    screen->have_triangle_fans = true;
 #if defined(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
@@ -3779,10 +3826,15 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
 
    screen->total_video_mem = get_video_mem(screen);
    screen->clamp_video_mem = screen->total_video_mem * 0.8;
+#ifdef _WIN32
+   /* Win9x (GetVersion() high bit): cap the per-allocation/clamped VRAM. */
+   if (GetVersion() & 0x80000000u)
+      screen->clamp_video_mem = MIN2(screen->clamp_video_mem, 96ull * 1024 * 1024);
+#endif
    if (!os_get_total_physical_memory(&screen->total_mem)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to get total physical memory");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    if (screen->info.have_EXT_sample_locations) {
@@ -3798,11 +3850,11 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    }
 
    if (!zink_screen_resource_init(&screen->base))
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    if (!zink_bo_init(screen)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to initialize suballocator");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
    zink_screen_fence_init(&screen->base);
 
@@ -3810,12 +3862,13 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    if (!disk_cache_init(screen)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to initialize disk cache");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
    if (!util_queue_init(&screen->cache_get_thread, "zcfq", 8, 4,
                         UTIL_QUEUE_INIT_RESIZE_IF_FULL, screen))
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    populate_format_props(screen);
+   nvx_zstage(__LINE__);
 
    slab_create_parent(&screen->transfer_pool, sizeof(struct zink_transfer), 16);
 
@@ -3824,7 +3877,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    if (!zink_screen_init_semaphore(screen)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("zink: failed to create timeline semaphore");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    bool can_db = true;
@@ -3833,7 +3886,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
          if (zink_descriptor_mode == ZINK_DESCRIPTOR_MODE_DB) {
             if (!screen->driver_name_is_inferred)
                mesa_loge("Cannot use db descriptor mode without EXT_descriptor_buffer");
-            goto fail;
+            { nvx_zfail(__LINE__); goto fail; }
          }
          can_db = false;
       }
@@ -3841,7 +3894,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
          if (zink_descriptor_mode == ZINK_DESCRIPTOR_MODE_DB) {
             if (!screen->driver_name_is_inferred)
                mesa_loge("Cannot use db descriptor mode without EXT_non_seamless_cube_map");
-            goto fail;
+            { nvx_zfail(__LINE__); goto fail; }
          }
          can_db = false;
       }
@@ -3849,7 +3902,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
          if (zink_descriptor_mode == ZINK_DESCRIPTOR_MODE_DB) {
             if (!screen->driver_name_is_inferred)
                mesa_loge("Cannot use db descriptor mode with inputAttachmentDescriptorSize(%u) > %u", (unsigned)screen->info.db_props.inputAttachmentDescriptorSize, ZINK_FBFETCH_DESCRIPTOR_SIZE);
-            goto fail;
+            { nvx_zfail(__LINE__); goto fail; }
          }
          mesa_logw("zink: bug detected: inputAttachmentDescriptorSize(%u) > %u", (unsigned)screen->info.db_props.inputAttachmentDescriptorSize, ZINK_FBFETCH_DESCRIPTOR_SIZE);
          can_db = false;
@@ -3926,13 +3979,13 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    if (!init_layouts(screen)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to initialize layouts");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    if (!zink_descriptor_layouts_init(screen)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to initialize descriptor layouts");
-      goto fail;
+      { nvx_zfail(__LINE__); goto fail; }
    }
 
    simple_mtx_init(&screen->copy_context_lock, mtx_plain);
@@ -3942,6 +3995,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    zink_init_shader_caps(screen);
    zink_init_compute_caps(screen);
    zink_init_screen_caps(screen);
+   nvx_zstage(__LINE__);
 
    screen->screen_id = p_atomic_inc_return(&num_screens);
    zink_tracing = screen->instance_info->have_EXT_debug_utils &&
@@ -3951,10 +4005,12 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    screen->frame_marker_emitted = zink_screen_debug_marker_begin(screen, "frame");
    simple_mtx_unlock(screen->queue_lock);
 
+   nvx_zstage(__LINE__);
    return screen;
 
 fail:
    zink_destroy_screen(&screen->base);
+   nvx_zfail(__LINE__);
    return NULL;
 }
 
@@ -4096,3 +4152,21 @@ zink_screen_debug_marker_end(struct zink_screen *screen, bool emitted)
    if (emitted)
       VKSCR(QueueEndDebugUtilsLabelEXT)(screen->queue);
 }
+
+#ifdef NVX_NVK_DLL
+#include "zink_bo.h"
+/* NVX zero-copy present: the dedicated VkDeviceMemory behind a Zink buffer. */
+bool nvx_zink_resource_vkmem(struct pipe_resource *pres, uint64_t *mem,
+                             uint64_t *offset);
+bool
+nvx_zink_resource_vkmem(struct pipe_resource *pres, uint64_t *mem,
+                        uint64_t *offset)
+{
+   struct zink_resource *res = zink_resource(pres);
+   if (!res || !res->obj || !res->obj->bo || !mem || !offset)
+      return false;
+   *mem = (uint64_t)(uintptr_t)zink_bo_get_mem(res->obj->bo);
+   *offset = zink_bo_get_offset(res->obj->bo) + res->obj->offset;
+   return *mem != 0;
+}
+#endif

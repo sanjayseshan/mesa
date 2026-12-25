@@ -905,6 +905,16 @@ zink_end_batch(struct zink_context *ctx)
    zink_batch_state_append(&ctx->batch_states, &ctx->last_batch_state, bs);
    ctx->batch_states_count++;
    ctx->work_count = 0;
+   {
+      static unsigned nvx_bq_n;
+      if ((++nvx_bq_n & 127) == 0 || ctx->batch_states_count > 20)
+         if ((nvx_bq_n & 127) == 0 || (nvx_bq_n & 15) == 0)
+            mesa_loge("NVXBQ n=%u count=%u rsize=%" PRIu64 " oldest=%u last_finished=%u cur=%u oom=%d bufs=%u",
+                      nvx_bq_n, ctx->batch_states_count, (uint64_t)bs->resource_size,
+                      ctx->batch_states ? (unsigned)ctx->batch_states->fence.batch_id : 0u,
+                      (unsigned)screen->last_finished, (unsigned)bs->fence.batch_id, (int)ctx->oom_flush,
+                      bs->real_objs.num_buffers + bs->slab_objs.num_buffers + bs->sparse_objs.num_buffers);
+   }
 
    /* this is swapchain presentation semaphore handling */
    if (ctx->swapchain) {

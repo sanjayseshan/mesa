@@ -306,7 +306,8 @@ thrd_create(thrd_t *thr, thrd_start_t func, void *arg)
     if (!pack) return thrd_nomem;
     pack->func = func;
     pack->arg = arg;
-    handle = _beginthreadex(NULL, 0, impl_thrd_routine, pack, CREATE_SUSPENDED, NULL);
+    unsigned nvx_tid; /* Win9x rejects a NULL thread id pointer */
+    handle = _beginthreadex(NULL, 0, impl_thrd_routine, pack, CREATE_SUSPENDED, &nvx_tid);
     if (handle == 0) {
         free(pack);
         if (errno == EAGAIN || errno == EACCES)

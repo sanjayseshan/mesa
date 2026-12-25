@@ -183,7 +183,11 @@ zink_batch_resource_usage_set(struct zink_batch_state *bs, struct zink_resource 
          VkSemaphore acquire = zink_kopper_acquire_submit(zink_screen(bs->ctx->base.screen), res);
          if (acquire)
             util_dynarray_append(&bs->acquires, acquire);
-      } else if (res->obj->exportable) {
+      } else if (res->obj->exportable
+#ifdef _WIN32
+                 && false /* nvx: no dma-buf/sync-file exports on Windows */
+#endif
+                 ) {
          struct pipe_resource *pres = NULL;
          simple_mtx_lock(&bs->exportable_lock);
          struct hash_entry *he = _mesa_hash_table_search(&bs->dmabuf_exports, res);
