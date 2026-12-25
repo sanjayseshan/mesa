@@ -77,6 +77,10 @@ util_dl_get_path_from_proc(const void *func_proc)
    }
 
    return realpath(info.dli_fname, NULL);
+#elif DETECT_OS_WINDOWS && defined(NVX_WIN98_DIOC)
+   /* Win98 has no GetModuleHandleExW (only the CLC compiler calls this). */
+   (void)func_proc;
+   return NULL;
 #elif DETECT_OS_WINDOWS
    HMODULE mod = NULL;
    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
