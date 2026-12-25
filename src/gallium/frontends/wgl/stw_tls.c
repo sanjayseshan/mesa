@@ -39,9 +39,16 @@ static DWORD tlsIndex = TLS_OUT_OF_INDEXES;
  * Static mutex to protect the access to g_pendingTlsData global and
  * stw_tls_data::next member.
  */
+#if defined(NVX_WIN98_DIOC)
+/* Win9x does not support the NT static-initializer sentinel for critical
+ * sections. Initialize it explicitly before any TLS-list operation. */
+static CRITICAL_SECTION g_mutex;
+static bool g_mutex_initialized;
+#else
 static CRITICAL_SECTION g_mutex = {
    (PCRITICAL_SECTION_DEBUG)-1, -1, 0, 0, 0, 0
 };
+#endif
 
 /**
  * There is no way to invoke TlsSetValue for a different thread, so we
@@ -60,8 +67,19 @@ stw_tls_lookup_pending_data(DWORD dwThreadId);
 bool
 stw_tls_init(void)
 {
+#if defined(NVX_WIN98_DIOC)
+   if (!g_mutex_initialized) {
+      InitializeCriticalSection(&g_mutex);
+      g_mutex_initialized = true;
+   }
+#endif
+
    tlsIndex = TlsAlloc();
    if (tlsIndex == TLS_OUT_OF_INDEXES) {
+#if defined(NVX_WIN98_DIOC)
+      DeleteCriticalSection(&g_mutex);
+      g_mutex_initialized = false;
+#endif
       return false;
    }
 
@@ -234,6 +252,13 @@ stw_tls_cleanup(void)
       TlsFree(tlsIndex);
       tlsIndex = TLS_OUT_OF_INDEXES;
    }
+
+#if defined(NVX_WIN98_DIOC)
+   if (g_mutex_initialized) {
+      DeleteCriticalSection(&g_mutex);
+      g_mutex_initialized = false;
+   }
+#endif
 }
 
 /*
