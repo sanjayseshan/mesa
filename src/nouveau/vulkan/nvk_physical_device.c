@@ -19,6 +19,7 @@
 #include "nvkmd/nouveau/nvkmd_nouveau.h"
 #include "git_sha1.h"
 #include "util/detect_os.h"
+#include "util/u_debug.h"
 #include "util/disk_cache.h"
 #include "util/mesa-sha1.h"
 
@@ -33,7 +34,12 @@
 #include "vk_shader_module.h"
 #include "vulkan/wsi/wsi_common.h"
 
+#ifdef _WIN32
+#define major(x) 0
+#define minor(x) 0
+#else
 #include <sys/sysmacros.h>
+#endif
 
 #include "nv_push.h"
 #include "cl90c0.h"
@@ -1299,6 +1305,12 @@ nvk_get_vram_heap_available(struct nvk_physical_device *pdev)
    return pdev->info.vram_size_B - used;
 }
 
+#ifdef _WIN32
+extern void nvx_nvk_log(const char *, long, long);
+#define NVXT(n) nvx_nvk_log("pdev stage", (n), 0)
+#else
+#define NVXT(n) ((void)0)
+#endif
 VkResult
 nvk_create_drm_physical_device(struct vk_instance *_instance,
                                struct _drmDevice *drm_device,
@@ -1310,6 +1322,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
    struct nvkmd_pdev *nvkmd;
    result = nvkmd_try_create_pdev_for_drm(drm_device, &instance->vk.base,
                                           instance->debug_flags, &nvkmd);
+   NVXT(1);
    if (result != VK_SUCCESS)
       return result;
 
@@ -1389,6 +1402,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
    if (result != VK_SUCCESS)
       goto fail_alloc;
 
+NVXT(2);
    pdev->nvkmd = nvkmd;
    pdev->info = nvkmd->dev_info;
    pdev->debug_flags = instance->debug_flags;
@@ -1399,6 +1413,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
       goto fail_init;
    }
 
+NVXT(3);
    nvk_physical_device_init_pipeline_cache(pdev);
 
    uint64_t sysmem_size_B = nvk_get_sysmem_heap_size();
@@ -1434,7 +1449,11 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
          .heapIndex = vram_heap_idx,
       };
 
-      if (pdev->info.cls_eng3d >= MAXWELL_A) {
+      if (pdev->info.cls_eng3d >= MAXWELL_A &&
+#ifdef _WIN32
+          debug_get_bool_option("NVX_NVK_BAR_HEAP", sizeof(void *) == 8) &&
+#endif
+          true) {
          pdev->mem_types[pdev->mem_type_count++] = (VkMemoryType) {
             .propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
@@ -1444,6 +1463,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
       }
    }
 
+NVXT(4);
    uint32_t sysmem_heap_idx = pdev->mem_heap_count++;
    pdev->mem_heaps[sysmem_heap_idx] = (struct nvk_memory_heap) {
       .size = sysmem_size_B,
@@ -1474,6 +1494,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
    };
    assert(pdev->queue_family_count <= ARRAY_SIZE(pdev->queue_families));
 
+NVXT(5);
    pdev->vk.supported_sync_types = nvkmd->sync_types;
 
 #ifdef NVK_USE_WSI_PLATFORM
@@ -1482,6 +1503,7 @@ nvk_create_drm_physical_device(struct vk_instance *_instance,
       goto fail_disk_cache;
 #endif
 
+NVXT(6);
    *pdev_out = &pdev->vk;
 
    return VK_SUCCESS;
@@ -1726,3 +1748,19 @@ nvk_GetPhysicalDeviceFragmentShadingRatesKHR(
 
    return vk_outarray_status(&out);
 }
+
+#ifdef _WIN32
+/* NVX: there is no DRM node list; the transport exposes exactly one adapter. */
+VkResult
+nvk_nvx_enumerate_physical_devices(struct vk_instance *_instance)
+{
+   struct vk_physical_device *pdev = NULL;
+   VkResult result = nvk_create_drm_physical_device(_instance, NULL, &pdev);
+   if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
+      return VK_SUCCESS; /* no usable NVX adapter: zero devices */
+   if (result != VK_SUCCESS)
+      return result;
+   list_addtail(&pdev->link, &_instance->physical_devices.list);
+   return VK_SUCCESS;
+}
+#endif

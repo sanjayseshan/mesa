@@ -822,3 +822,12 @@ option(
   value : false,
   description : 'Install the drivers internal shader compilers (if needed for cross builds).'
 )
+
+option(
+  'nvx-legacy-compat',
+  type : 'boolean',
+  value : false,
+  description : 'NVX: link the Win9x/NT 4.0 kernel32/user32 import ' +
+                'fallbacks (nvkmd/nvx/nvx_legacy_compat.c) into NVK on ' +
+                'Windows. Only for the i586 Win9x/NT4 NVK build.'
+)

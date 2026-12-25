@@ -13,7 +13,9 @@
 #include "util/u_atomic.h"
 
 #include <inttypes.h>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 
 /* Supports opaque fd only */
 const VkExternalMemoryProperties nvk_opaque_fd_mem_props = {
