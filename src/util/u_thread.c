@@ -38,7 +38,20 @@ util_get_current_cpu(void)
    return sched_getcpu();
 
 #elif defined(_WIN32) && !defined(HAVE_PTHREAD)
-   return GetCurrentProcessorNumber();
+   /* GetCurrentProcessorNumber is Vista+ and is absent from XP's kernel32.
+    * Mesa only uses this value to make an optional scheduling hint, so leave
+    * that optimization disabled when the API is unavailable. Resolve it at
+    * runtime to retain the hint on newer Windows versions without adding a
+    * Vista-only import to XP binaries.
+    */
+   {
+      typedef DWORD (WINAPI *get_current_processor_number_proc)(void);
+      HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+      get_current_processor_number_proc get_cpu = kernel32 ?
+         (get_current_processor_number_proc)GetProcAddress(
+            kernel32, "GetCurrentProcessorNumber") : NULL;
+      return get_cpu ? (int)get_cpu() : -1;
+   }
 
 #else
    return -1;
