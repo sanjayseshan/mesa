@@ -52,3 +52,6 @@ stw_interop_flush_objects
 
 _mesa_glapi_get_proc_address
 _mesa_glapi_get_dispatch
+MesaScreenCreate@12
+MesaPresent@24
+MesaDimensions@28
