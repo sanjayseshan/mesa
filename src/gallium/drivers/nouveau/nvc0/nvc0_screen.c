@@ -604,6 +604,14 @@ static u32
 nvc0_screen_fence_update(struct pipe_screen *pscreen)
 {
    struct nvc0_screen *screen = nvc0_screen(pscreen);
+#ifdef NVX_XP_WIN32_SHIMS
+   /* Read a direct GART fence word without a round trip; the xf86drm shim
+    * polls only when it must refresh a shadow-backed mapping. */
+   if (screen->fence.bo)
+      (void)NvxXf86DrmRefreshBufferReadIfSignalled(
+         nouveau_drm(&screen->base.device->object)->fd,
+         screen->fence.bo->handle);
+#endif
    return screen->fence.map[0];
 }
 
