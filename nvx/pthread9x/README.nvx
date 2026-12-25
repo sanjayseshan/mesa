@@ -1,0 +1,10 @@
+pthread9x (JHRobotics, https://github.com/JHRobotics/pthread9x) for the NVX
+Windows 98 Mesa ICD build. Imported from mesa9x's winpthreads submodule
+(rev 2a54bf41192cfd922b835b0a752505e8ec9d7e25) together with the mesa9x
+config.mk/pthread.mk it includes (layout: winpthreads/Makefile reads
+../pthread.mk, which reads ../config.mk).
+
+Never built in place: the NVX build (build/build_mesa.sh --os win98) copies
+this directory into its build dir and runs make there, producing
+winpthreads/libpthread.a and winpthreads/crtfix.o, which are linked into the
+WGL ICD through -Dnvx-wgl-link-args.
