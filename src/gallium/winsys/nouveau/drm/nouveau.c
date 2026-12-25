@@ -60,6 +60,10 @@ debug_init(void)
 int
 nouveau_drm_new(int fd, struct nouveau_drm **pdrm)
 {
+#ifdef NVX_XP_WIN32_SHIMS
+   if (!NvxXf86DrmIsRegistered(fd))
+      return -EINVAL;
+#endif
    debug_init();
 
    struct nouveau_drm *drm = calloc(1, sizeof(*drm));
@@ -75,8 +79,12 @@ nouveau_drm_new(int fd, struct nouveau_drm **pdrm)
    drm->version = (ver->version_major << 24) |
                   (ver->version_minor << 8) |
                    ver->version_patchlevel;
+#ifndef NVX_XP_WIN32_SHIMS
+   /* NVX validates its transport registration above; its version is not a
+    * Linux Nouveau DRM ABI version. */
    if (drm->version < 0x01000301)
       goto out_err;
+#endif
 
    drmFreeVersion(ver);
    return 0;

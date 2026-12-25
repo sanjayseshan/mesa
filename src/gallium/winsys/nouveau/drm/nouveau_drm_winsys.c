@@ -84,6 +84,11 @@ err_dev_new:
 struct pipe_screen *
 nouveau_drm_screen_create(int fd)
 {
+#ifdef NVX_XP_WIN32_SHIMS
+   return u_pipe_screen_lookup_or_create(fd, NULL, NULL,
+                                         nouveau_screen_create);
+#else
    return u_pipe_screen_lookup_or_create(os_dupfd_cloexec(fd), NULL, NULL,
                                          nouveau_screen_create);
+#endif
 }
