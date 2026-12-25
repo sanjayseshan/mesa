@@ -20,16 +20,19 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <fcntl.h>
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
 
 #include "util/format/u_format.h"
 #include "util/u_sampler.h"
 #include "vl/vl_zscan.h"
 
 #include "nv50/nv84_video.h"
+#include "util/os_mman.h"
 
 static int
 nv84_copy_firmware(const char *path, void *dest, ssize_t len)
@@ -89,7 +92,7 @@ nv84_load_firmwares(struct nouveau_device *dev, struct nv84_decoder *dec,
    ret = nv84_copy_firmware(fw1, fw->map, size1);
    if (fw2 && !ret)
       ret = nv84_copy_firmware(fw2, fw->map + dec->vp_fw2_offset, size2);
-   munmap(fw->map, fw->size);
+   os_munmap(fw->map, fw->size);
    fw->map = NULL;
    if (!ret)
       return fw;
