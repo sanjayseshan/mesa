@@ -948,8 +948,13 @@ nouveau_bo_wait(struct nouveau_bo *bo, uint32_t access, struct nouveau_client *c
    if (push)
       nouveau_pushbuf_kick(push);
 
+#ifdef NVX_XP_WIN32_SHIMS
+   if (!NvxXf86DrmBufferNeedsWait(drm->fd, bo->handle, access))
+      return 0;
+#else
    if (!nvbo->head.next && !(nvbo->access & NOUVEAU_BO_WR) && !(access & NOUVEAU_BO_WR))
       return 0;
+#endif
 
    req.handle = bo->handle;
    req.flags = 0;
