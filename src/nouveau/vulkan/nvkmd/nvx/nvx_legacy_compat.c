@@ -79,6 +79,25 @@ static BOOL WINAPI legacy_GlobalMemoryStatusEx(LEGACY_MEMSTATUSEX *s)
     return TRUE;
 }
 
+/* Win9x has no per-thread CPU times: report failure (callers fall back). */
+static BOOL WINAPI legacy_GetThreadTimes(HANDLE t, LPFILETIME c, LPFILETIME e, LPFILETIME k, LPFILETIME u)
+{
+    BOOL (WINAPI *real)(HANDLE, LPFILETIME, LPFILETIME, LPFILETIME, LPFILETIME) =
+        (void *)nvx_real("kernel32.dll", "GetThreadTimes");
+    if (real)
+        return real(t, c, e, k, u);
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+/* Win9x is single-processor: the only valid mask is 1. */
+static DWORD_PTR WINAPI legacy_SetThreadAffinityMask(HANDLE t, DWORD_PTR mask)
+{
+    DWORD_PTR (WINAPI *real)(HANDLE, DWORD_PTR) = (void *)nvx_real("kernel32.dll", "SetThreadAffinityMask");
+    if (real)
+        return real(t, mask);
+    return (mask & 1) ? 1 : 0;
+}
+
 /* user32 multi-monitor: NT 4.0 lacks it; one primary monitor is all NVX supports there. */
 typedef struct { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; } LEGACY_MONINFO;
 static HMONITOR WINAPI legacy_MonitorFromWindow(HWND w, DWORD fl)
@@ -106,5 +125,7 @@ NVX_STD(IsDebuggerPresent, 0, legacy_IsDebuggerPresent);
 NVX_STD(SwitchToThread, 0, legacy_SwitchToThread);
 NVX_STD(GetProcessAffinityMask, 12, legacy_GetProcessAffinityMask);
 NVX_STD(GlobalMemoryStatusEx, 4, legacy_GlobalMemoryStatusEx);
+NVX_STD(GetThreadTimes, 20, legacy_GetThreadTimes);
+NVX_STD(SetThreadAffinityMask, 8, legacy_SetThreadAffinityMask);
 NVX_STD(MonitorFromWindow, 8, legacy_MonitorFromWindow);
 NVX_STD(GetMonitorInfoA, 8, legacy_GetMonitorInfoA);

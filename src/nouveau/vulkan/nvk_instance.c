@@ -233,6 +233,11 @@ nvk_GetInstanceProcAddr(VkInstance _instance, const char *pName)
                                     pName);
 }
 
+#ifdef _WIN32
+/* NVX: PUBLIC is empty on Win32 (Mesa expects a .def file); Zink loads
+ * nvx_nvk.dll directly and resolves this export by name. */
+__declspec(dllexport)
+#endif
 PUBLIC VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
 vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
 {

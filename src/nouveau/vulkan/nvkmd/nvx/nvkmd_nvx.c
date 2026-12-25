@@ -302,11 +302,24 @@ static uint32_t
 nvx_mem_log_handle(struct nvkmd_mem *_mem)
 { return nvkmd_nvx_mem(_mem)->rm_handle; }
 
+/* Every NVX mapping is coherent (NVKMD_MEM_COHERENT: snooped GART, WC/UC
+ * VRAM through the BAR), so nvkmd never needs these; they only exist so a
+ * missing COHERENT flag can never call a NULL op (x86 without SSE2 has no
+ * cache ops). */
+static void
+nvx_mem_sync(struct nvkmd_mem *mem, uint64_t offset_B, uint64_t range_B)
+{
+   (void)mem; (void)offset_B; (void)range_B;
+   __sync_synchronize();
+}
+
 const struct nvkmd_mem_ops nvkmd_nvx_mem_ops = {
    .free = nvx_mem_free,
    .map = nvx_mem_map,
    .unmap = nvx_mem_unmap,
    .log_handle = nvx_mem_log_handle,
+   .sync_to_gpu = nvx_mem_sync,
+   .sync_from_gpu = nvx_mem_sync,
 };
 
 static VkResult
@@ -382,6 +395,8 @@ nvx_alloc_mem(struct nvkmd_dev *dev, struct vk_object_base *log_obj,
       return vk_error(log_obj, VK_ERROR_OUT_OF_DEVICE_MEMORY);
    }
 
+   /* Discrete GPU: like nvkmd_nouveau, treat every CPU map as coherent. */
+   flags |= NVKMD_MEM_COHERENT;
    nvkmd_mem_init(dev, &mem->base, &nvkmd_nvx_mem_ops, flags, size_B,
                   NVKMD_NVX_PAGE);
 
@@ -1047,6 +1062,9 @@ nvx_create_dev(struct nvkmd_pdev *_pdev, struct vk_object_base *log_obj,
 static uint8_t
 nvx_sm_for_chipset(uint16_t chipset)
 {
+   /* Same as nouveau_device.c sm_for_chipset() for Turing and newer. */
+   if (chipset >= 0x1b0) return 120; /* GB20x */
+   if (chipset >= 0x1a0) return 100; /* GB10x */
    if (chipset >= 0x190) return 89;
    if (chipset >= 0x180) return 90;
    if (chipset == 0x17b) return 87;
@@ -1061,9 +1079,47 @@ nvx_max_warps_per_mp(uint8_t sm)
 {
    switch (sm) {
    case 75: return 32;
-   case 86: case 87: case 89: return 48;
-   default: return 64; /* 80, 90 */
+   case 86: case 87: case 89: case 120: return 48;
+   default: return 64; /* 80, 90, 100 */
    }
+}
+
+/* nouveau_device.c max_blocks_per_mp_for_sm() (CUDA guide), Turing+. */
+static uint8_t
+nvx_max_blocks_per_mp(uint8_t sm)
+{
+   switch (sm) {
+   case 75: case 86: case 87: return 16;
+   case 89: case 120: return 24;
+   default: return 32; /* 80, 90, 100 */
+   }
+}
+
+/* nouveau_device.c init_shared_mem_sizes(), Turing+ part. */
+static void
+nvx_init_shared_mem_sizes(struct nv_device_info *info)
+{
+   static const uint16_t ampere_shared_mem[10] =
+      { 0, 8, 16, 32, 64, 100, 132, 164, 196, 228 };
+   if (info->sm >= 80) {
+      if (info->sm >= 120)
+         info->sm_smem_size_count = 6;
+      else if (info->sm >= 90)
+         info->sm_smem_size_count = 10;
+      else if (info->sm == 80 || info->sm == 87)
+         info->sm_smem_size_count = 8;
+      else
+         info->sm_smem_size_count = 6; /* 86, 89 */
+      memcpy(info->sm_smem_sizes_kB, ampere_shared_mem,
+             info->sm_smem_size_count * sizeof(ampere_shared_mem[0]));
+   } else {
+      /* Turing: 32 or 64 KB carveouts */
+      info->sm_smem_sizes_kB[0] = 32;
+      info->sm_smem_sizes_kB[1] = 64;
+      info->sm_smem_size_count = 2;
+   }
+   info->max_smem_per_wg_kB =
+      info->sm_smem_sizes_kB[info->sm_smem_size_count - 1];
 }
 
 /* Class numbers per architecture (Turing/Ampere/Ada only: the GSP-only parts
@@ -1073,18 +1129,37 @@ nvx_fill_classes(struct nv_device_info *i, uint32_t graphics_class)
 {
    i->cls_eng2d = 0x902d;  /* FERMI_TWOD_A */
    i->cls_m2mf = 0xa140;   /* KEPLER_INLINE_TO_MEMORY_B */
-   if (i->chipset >= 0x190) {
+   i->cls_gpfifo = 0xc46f; /* TURING_CHANNEL_GPFIFO_A (push dumps only) */
+   if (i->chipset >= 0x1b0) {
+      i->cls_eng3d = 0xce97;    /* BLACKWELL_B (GB20x) */
+      i->cls_compute = 0xcec0;  /* BLACKWELL_COMPUTE_B */
+      i->cls_copy = 0xcab5;     /* BLACKWELL_DMA_COPY_B */
+      i->cls_gpfifo = 0xc96f;   /* BLACKWELL_CHANNEL_GPFIFO_A */
+   } else if (i->chipset >= 0x1a0) {
+      i->cls_eng3d = 0xcd97;    /* BLACKWELL_A (GB10x) */
+      i->cls_compute = 0xcdc0;  /* BLACKWELL_COMPUTE_A */
+      i->cls_copy = 0xc9b5;     /* BLACKWELL_DMA_COPY_A */
+      i->cls_gpfifo = 0xc96f;   /* BLACKWELL_CHANNEL_GPFIFO_A */
+   } else if (i->chipset >= 0x190) {
       i->cls_eng3d = 0xc997;    /* ADA_A */
       i->cls_compute = 0xc9c0;  /* ADA_COMPUTE_A */
       i->cls_copy = 0xc7b5;     /* AMPERE_DMA_COPY_B */
+      i->cls_gpfifo = 0xc56f;   /* AMPERE_CHANNEL_GPFIFO_A */
+   } else if (i->chipset >= 0x180) {
+      i->cls_eng3d = 0xcb97;    /* HOPPER_A (GH100) */
+      i->cls_compute = 0xcbc0;  /* HOPPER_COMPUTE_A */
+      i->cls_copy = 0xc8b5;     /* HOPPER_DMA_COPY_A */
+      i->cls_gpfifo = 0xc86f;   /* HOPPER_CHANNEL_GPFIFO_A */
    } else if (i->chipset >= 0x172) {
       i->cls_eng3d = 0xc797;    /* AMPERE_B (GA10x; GA100 is AMPERE_A) */
       i->cls_compute = 0xc7c0;  /* AMPERE_COMPUTE_B */
       i->cls_copy = 0xc7b5;     /* AMPERE_DMA_COPY_B */
+      i->cls_gpfifo = 0xc56f;   /* AMPERE_CHANNEL_GPFIFO_A */
    } else if (i->chipset >= 0x170) {
       i->cls_eng3d = 0xc697;    /* AMPERE_A (GA100) */
       i->cls_compute = 0xc6c0;  /* AMPERE_COMPUTE_A */
       i->cls_copy = 0xc6b5;     /* AMPERE_DMA_COPY_A */
+      i->cls_gpfifo = 0xc56f;   /* AMPERE_CHANNEL_GPFIFO_A */
    } else {
       i->cls_eng3d = 0xc597;    /* TURING_A */
       i->cls_compute = 0xc5c0;  /* TURING_COMPUTE_A */
@@ -1128,6 +1203,11 @@ nvx_fill_dev_info(struct nv_device_info *info,
    info->tpc_count = (uint16_t)tpc;
    info->mp_per_tpc = 2; /* Volta and newer */
    info->max_warps_per_mp = nvx_max_warps_per_mp(info->sm);
+   info->max_blocks_per_mp = nvx_max_blocks_per_mp(info->sm);
+   nvx_init_shared_mem_sizes(info);
+   /* All NVX maps are coherent (NVKMD_MEM_COHERENT); report the x86 cache
+    * line as the non-coherent atom like nouveau's util_cache_granularity(). */
+   info->nc_atom_size_B = 64;
    nvx_fill_classes(info, w->caps.GraphicsClass);
    info->vram_size_B = w->caps.VramApertureBytes;
    /* The RM BAR1 window is not guaranteed to cover VRAM: claim a conservative
@@ -1313,6 +1393,7 @@ nvkmd_nvx_try_create_pdev(struct vk_object_base *log_obj,
    pdev->base.kmd_info = (struct nvkmd_info) {
       .has_dma_buf = false, .has_get_vram_used = false,
       .has_alloc_tiled = false, .has_map_fixed = false, .has_overmap = false,
+      .has_compression = false,
    };
    pdev->base.bind_align_B = NVKMD_NVX_PAGE;
    pdev->sync_types[0] = &nvx_cpu_sync_type; /* TODO: GPU semaphore on the channel fence */
