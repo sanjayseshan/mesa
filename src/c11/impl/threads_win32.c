@@ -14,6 +14,9 @@
 #include "threads_win32.h"
 
 #include <windows.h>
+#ifdef NVX_XP_WIN32_SHIMS
+#include "nvx_win32_xp.h"
+#endif
 
 /*
 Configuration macro:
@@ -76,15 +79,6 @@ static DWORD impl_abs2relmsec(const struct timespec *abs_time)
     return rel_ms;
 }
 
-struct impl_call_once_param { void (*func)(void); };
-static BOOL CALLBACK impl_call_once_callback(PINIT_ONCE InitOnce, PVOID Parameter, PVOID *Context)
-{
-    struct impl_call_once_param *param = (struct impl_call_once_param*)Parameter;
-    (param->func)();
-    ((void)InitOnce); ((void)Context);  // suppress warning
-    return true;
-}
-
 static struct impl_tss_dtor_entry {
     tss_t key;
     tss_dtor_t dtor;
@@ -123,9 +117,19 @@ void
 call_once(once_flag *flag, void (*func)(void))
 {
     assert(flag && func);
-    struct impl_call_once_param param;
-    param.func = func;
-    InitOnceExecuteOnce((PINIT_ONCE)flag, impl_call_once_callback, (PVOID)&param, NULL);
+    for (;;) {
+        LONG state = InterlockedCompareExchange((volatile LONG *)&flag->status,
+                                                0, 0);
+        if (state == 2) return;
+        if (state == 0 &&
+            InterlockedCompareExchange((volatile LONG *)&flag->status,
+                                       1, 0) == 0) {
+            func();
+            InterlockedExchange((volatile LONG *)&flag->status, 2);
+            return;
+        }
+        Sleep(0);
+    }
 }
 
 
@@ -135,7 +139,11 @@ int
 cnd_broadcast(cnd_t *cond)
 {
     assert(cond != NULL);
+#ifdef NVX_XP_WIN32_SHIMS
+    nvx_xp_condition_wake((PCONDITION_VARIABLE)cond, TRUE);
+#else
     WakeAllConditionVariable((PCONDITION_VARIABLE)cond);
+#endif
     return thrd_success;
 }
 
@@ -143,9 +151,10 @@ cnd_broadcast(cnd_t *cond)
 void
 cnd_destroy(cnd_t *cond)
 {
-    (void)cond;
     assert(cond != NULL);
-    // do nothing
+#ifdef NVX_XP_WIN32_SHIMS
+    nvx_xp_condition_destroy((PCONDITION_VARIABLE)cond);
+#endif
 }
 
 // 7.25.3.3
@@ -153,8 +162,13 @@ int
 cnd_init(cnd_t *cond)
 {
     assert(cond != NULL);
+#ifdef NVX_XP_WIN32_SHIMS
+    cond->Ptr = NULL;
+    return nvx_xp_condition_init((PCONDITION_VARIABLE)cond) ? thrd_success : thrd_error;
+#else
     InitializeConditionVariable((PCONDITION_VARIABLE)cond);
     return thrd_success;
+#endif
 }
 
 // 7.25.3.4
@@ -162,7 +176,11 @@ int
 cnd_signal(cnd_t *cond)
 {
     assert(cond != NULL);
+#ifdef NVX_XP_WIN32_SHIMS
+    nvx_xp_condition_wake((PCONDITION_VARIABLE)cond, FALSE);
+#else
     WakeConditionVariable((PCONDITION_VARIABLE)cond);
+#endif
     return thrd_success;
 }
 
@@ -174,7 +192,13 @@ cnd_timedwait(cnd_t *cond, mtx_t *mtx, const struct timespec *abs_time)
     assert(mtx != NULL);
     assert(abs_time != NULL);
     const DWORD timeout = impl_abs2relmsec(abs_time);
-    if (SleepConditionVariableCS((PCONDITION_VARIABLE)cond, (PCRITICAL_SECTION)mtx, timeout))
+#ifdef NVX_XP_WIN32_SHIMS
+    if (nvx_xp_condition_wait((PCONDITION_VARIABLE)cond,
+                              (PCRITICAL_SECTION)mtx, timeout))
+#else
+    if (SleepConditionVariableCS((PCONDITION_VARIABLE)cond,
+                                 (PCRITICAL_SECTION)mtx, timeout))
+#endif
         return thrd_success;
     return (GetLastError() == ERROR_TIMEOUT) ? thrd_timedout : thrd_error;
 }
@@ -185,8 +209,14 @@ cnd_wait(cnd_t *cond, mtx_t *mtx)
 {
     assert(cond != NULL);
     assert(mtx != NULL);
-    SleepConditionVariableCS((PCONDITION_VARIABLE)cond, (PCRITICAL_SECTION)mtx, INFINITE);
+#ifdef NVX_XP_WIN32_SHIMS
+    return nvx_xp_condition_wait((PCONDITION_VARIABLE)cond,
+                                 (PCRITICAL_SECTION)mtx, INFINITE) ? thrd_success : thrd_error;
+#else
+    SleepConditionVariableCS((PCONDITION_VARIABLE)cond,
+                             (PCRITICAL_SECTION)mtx, INFINITE);
     return thrd_success;
+#endif
 }
 
 

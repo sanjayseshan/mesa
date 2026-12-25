@@ -753,10 +753,10 @@ option(
 option(
   'min-windows-version',
   type : 'integer',
-  min : 7,
+  min : 5,
   max : 11,
-  value : 8,
-  description : 'Minimum Windows version to support. Defaults to Windows 8.'
+  value : 5,
+  description : 'Minimum Windows version to support (5 = Windows XP).'
 )
 
 option(

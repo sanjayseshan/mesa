@@ -33,6 +33,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifdef NVX_XP_WIN32_SHIMS
+#include "c11/impl/nvx_win32_xp.h"
+#endif
 
 static_assert(sizeof(struct u_cnd_monotonic) == sizeof(CONDITION_VARIABLE),
               "The size of u_cnd_monotonic must equal to CONDITION_VARIABLE");
@@ -46,8 +49,12 @@ u_cnd_monotonic_init(struct u_cnd_monotonic *cond)
    assert(cond != NULL);
 
 #ifdef _WIN32
+#ifdef NVX_XP_WIN32_SHIMS
+   return nvx_xp_condition_init((PCONDITION_VARIABLE)cond) ? thrd_success : thrd_error;
+#else
    InitializeConditionVariable((PCONDITION_VARIABLE)cond);
    return thrd_success;
+#endif
 #else
    int ret = thrd_error;
    pthread_condattr_t condattr;
@@ -75,7 +82,11 @@ u_cnd_monotonic_destroy(struct u_cnd_monotonic *cond)
    assert(cond != NULL);
 
 #ifdef _WIN32
+#ifdef NVX_XP_WIN32_SHIMS
+   nvx_xp_condition_destroy((PCONDITION_VARIABLE)cond);
+#else
    // Do nothing
+#endif
 #else
    pthread_cond_destroy(&cond->cond);
 #endif
@@ -87,7 +98,11 @@ u_cnd_monotonic_broadcast(struct u_cnd_monotonic *cond)
    assert(cond != NULL);
 
 #ifdef _WIN32
+#ifdef NVX_XP_WIN32_SHIMS
+   nvx_xp_condition_wake((PCONDITION_VARIABLE)cond, TRUE);
+#else
    WakeAllConditionVariable((PCONDITION_VARIABLE)cond);
+#endif
    return thrd_success;
 #else
    return (pthread_cond_broadcast(&cond->cond) == 0) ? thrd_success : thrd_error;
@@ -100,7 +115,11 @@ u_cnd_monotonic_signal(struct u_cnd_monotonic *cond)
    assert(cond != NULL);
 
 #ifdef _WIN32
+#ifdef NVX_XP_WIN32_SHIMS
+   nvx_xp_condition_wake((PCONDITION_VARIABLE)cond, FALSE);
+#else
    WakeConditionVariable((PCONDITION_VARIABLE)cond);
+#endif
    return thrd_success;
 #else
    return (pthread_cond_signal(&cond->cond) == 0) ? thrd_success : thrd_error;
@@ -119,8 +138,13 @@ u_cnd_monotonic_timedwait(struct u_cnd_monotonic *cond, mtx_t *mtx,
    const uint64_t future = (abs_time->tv_sec * 1000) + (abs_time->tv_nsec / 1000000);
    const uint64_t now = os_time_get_nano() / 1000000;
    const DWORD timeout = (future > now) ? (DWORD)(future - now) : 0;
+#ifdef NVX_XP_WIN32_SHIMS
+   if (nvx_xp_condition_wait((PCONDITION_VARIABLE)cond,
+                             (PCRITICAL_SECTION)mtx, timeout))
+#else
    if (SleepConditionVariableCS((PCONDITION_VARIABLE)cond,
                                 (PCRITICAL_SECTION)mtx, timeout))
+#endif
       return thrd_success;
    return (GetLastError() == ERROR_TIMEOUT) ? thrd_timedout : thrd_error;
 #else
@@ -147,9 +171,14 @@ u_cnd_monotonic_wait(struct u_cnd_monotonic *cond, mtx_t *mtx)
    assert(mtx != NULL);
 
 #ifdef _WIN32
+#ifdef NVX_XP_WIN32_SHIMS
+   return nvx_xp_condition_wait((PCONDITION_VARIABLE)cond,
+                                (PCRITICAL_SECTION)mtx, INFINITE) ? thrd_success : thrd_error;
+#else
    SleepConditionVariableCS((PCONDITION_VARIABLE)cond,
                             (PCRITICAL_SECTION)mtx, INFINITE);
    return thrd_success;
+#endif
 #else
    return (pthread_cond_wait(&cond->cond, mtx) == 0) ? thrd_success : thrd_error;
 #endif
