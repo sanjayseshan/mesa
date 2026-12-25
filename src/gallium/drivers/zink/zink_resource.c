@@ -2427,6 +2427,8 @@ zink_buffer_map(struct pipe_context *pctx,
             u_upload_alloc(mgr, 0, box->width,
                         screen->info.props.limits.minMemoryMapAlignment, &offset,
                         (struct pipe_resource **)&trans->staging_res, (void **)&ptr);
+            if (!trans->staging_res || !ptr)
+               goto fail;
             trans->offset = offset;
          }
          res = zink_resource(trans->staging_res);
