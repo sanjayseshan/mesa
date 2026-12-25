@@ -195,7 +195,15 @@ nouveau_mm_allocate(struct nouveau_mman *cache,
       slab = list_entry(bucket->used.next, struct mm_slab, head);
    } else {
       if (list_is_empty(&bucket->free)) {
-         mm_slab_new(cache, bucket, MAX2(mm_get_order(size), MM_MIN_ORDER));
+         ret = mm_slab_new(cache, bucket,
+                           MAX2(mm_get_order(size), MM_MIN_ORDER));
+         if (ret) {
+            /* The list is still empty. Treating its sentinel as a slab
+             * produces a bogus BO and a circular object-parent walk. */
+            simple_mtx_unlock(&bucket->lock);
+            FREE(alloc);
+            return NULL;
+         }
       }
       slab = list_entry(bucket->free.next, struct mm_slab, head);
 
