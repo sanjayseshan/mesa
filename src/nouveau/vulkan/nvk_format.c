@@ -62,8 +62,15 @@ nvk_format_supports_storage(const struct nvk_physical_device *pdev,
      NV9097_SET_VERTEX_ATTRIBUTE_A_SWAP_R_AND_B_##swap_rb, \
      NV9097_SET_VERTEX_ATTRIBUTE_A_NUMERICAL_TYPE_NUM_##type }
 
+/* NVX: paste swap_rb directly instead of forwarding it to VA_FMT64: a
+ * forwarded argument is macro-expanded first, and windows.h defines
+ * FALSE/TRUE as 0/1. */
 #define VA_FMT(vk_fmt, widths, swap_rb, type) \
-   VA_FMT64(vk_fmt, widths, NONE, swap_rb, type)
+   [VK_FORMAT_##vk_fmt] = \
+   { NV9097_SET_VERTEX_ATTRIBUTE_A_COMPONENT_BIT_WIDTHS_##widths, \
+     NV9097_SET_VERTEX_ATTRIBUTE_A_COMPONENT_BIT_WIDTHS_NONE, \
+     NV9097_SET_VERTEX_ATTRIBUTE_A_SWAP_R_AND_B_##swap_rb, \
+     NV9097_SET_VERTEX_ATTRIBUTE_A_NUMERICAL_TYPE_NUM_##type }
 
 static const struct nvk_va_format nvk_vf_formats[] = {
    VA_FMT(R8_UNORM,                    R8,               FALSE,   UNORM),
