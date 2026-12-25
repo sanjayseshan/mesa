@@ -555,6 +555,138 @@ nvx_wgl_xf86drm_fd(void)
    return InterlockedCompareExchange(&nvx_bridge_drm_fd, 0, 0);
 }
 
+/* ---------------------------------------------------------------------------
+ * WDDM present targets. The WDDM D3D9 UMD (src_wddm/umd/nvx_wined3d_bridge.c)
+ * renders DWM's frames with WineD3D on this ICD into a hidden window, then
+ * names where SwapBuffers must land: a locked video-memory-segment allocation
+ * (dst != NULL) or, with dst == NULL, the primary of VidPn source `head`. The
+ * swap then goes to the KMD as one NVX_ESC_PRESENT_GPU copy-engine request
+ * instead of the clipped-scanout copy XP uses. */
+#if defined(_WIN32) && !defined(NVX_WIN98_DIOC)
+#define NVX_PT_SLOTS 8
+#define NVX_PT_ESC_MAGIC 0x5845564eu /* src_wddm/include/nvx_escape.h */
+#define NVX_PT_ESC_PRESENT_GPU 4
+static struct {
+   HWND hwnd;
+   void *dst;
+   uint32_t pitch, width, height, head;
+   LONG last; /* 1 presented, 0 failed, -1 nothing presented yet */
+} nvx_pt[NVX_PT_SLOTS];
+static volatile LONG nvx_pt_lock;
+
+static void nvx_pt_acquire(void)
+{
+   while (InterlockedCompareExchange(&nvx_pt_lock, 1, 0))
+      Sleep(0);
+}
+static void nvx_pt_release(void) { InterlockedExchange(&nvx_pt_lock, 0); }
+
+__declspec(dllexport) int WINAPI
+NvxWglSetPresentTarget(HWND hwnd, void *dst, unsigned pitch, unsigned w,
+                       unsigned h, unsigned head);
+__declspec(dllexport) int WINAPI
+NvxWglSetPresentTarget(HWND hwnd, void *dst, unsigned pitch, unsigned w,
+                       unsigned h, unsigned head)
+{
+   int i, free_slot = -1, slot = -1;
+   if (!hwnd)
+      return 0;
+   nvx_pt_acquire();
+   for (i = 0; i < NVX_PT_SLOTS; i++) {
+      if (nvx_pt[i].hwnd == hwnd) { slot = i; break; }
+      if (!nvx_pt[i].hwnd && free_slot < 0) free_slot = i;
+   }
+   if (slot < 0)
+      slot = free_slot;
+   if (slot >= 0) {
+      if (!w || !h) {
+         /* w == 0 or h == 0 unregisters the window. */
+         memset(&nvx_pt[slot], 0, sizeof(nvx_pt[slot]));
+      } else {
+         nvx_pt[slot].hwnd = hwnd;
+         nvx_pt[slot].dst = dst;
+         nvx_pt[slot].pitch = pitch;
+         nvx_pt[slot].width = w;
+         nvx_pt[slot].height = h;
+         nvx_pt[slot].head = head;
+         nvx_pt[slot].last = -1;
+      }
+   }
+   nvx_pt_release();
+   return slot >= 0;
+}
+
+__declspec(dllexport) int WINAPI NvxWglLastPresentResult(HWND hwnd);
+__declspec(dllexport) int WINAPI
+NvxWglLastPresentResult(HWND hwnd)
+{
+   int i, r = -1;
+   nvx_pt_acquire();
+   for (i = 0; i < NVX_PT_SLOTS; i++)
+      if (hwnd && nvx_pt[i].hwnd == hwnd) { r = nvx_pt[i].last; break; }
+   nvx_pt_release();
+   return r;
+}
+
+/* -1 when hdc's window has no present target; otherwise the present result. */
+static int
+nvx_pt_present(HDC hdc, uint64_t buffer_id, uint64_t client_token,
+               uint32_t stride, uint32_t width, uint32_t height)
+{
+   struct {
+      unsigned int magic, op, status, arg0, arg1, arg2;
+      NVX_3D_PRESENT_COPY Copy;
+      uint64_t DstUserVa;
+      uint32_t DstPitch, VisW, VisH, Pad;
+   } m;
+   HWND hwnd = WindowFromDC(hdc);
+   int i, slot = -1, ok;
+   if (!hwnd || !NvxWinsysIsKmt(&nvx_bridge_winsys))
+      return -1;
+   memset(&m, 0, sizeof(m));
+   nvx_pt_acquire();
+   for (i = 0; i < NVX_PT_SLOTS; i++)
+      if (nvx_pt[i].hwnd == hwnd) { slot = i; break; }
+   if (slot >= 0) {
+      m.DstUserVa = (uint64_t)(uintptr_t)nvx_pt[slot].dst;
+      m.DstPitch = nvx_pt[slot].pitch;
+      m.VisW = nvx_pt[slot].width;
+      m.VisH = nvx_pt[slot].height;
+      m.Pad = nvx_pt[slot].head;
+   }
+   nvx_pt_release();
+   if (slot < 0)
+      return -1;
+   m.magic = NVX_PT_ESC_MAGIC;
+   m.op = NVX_PT_ESC_PRESENT_GPU;
+   m.Copy.Size = sizeof(m.Copy);
+   m.Copy.Version = NVX_3D_ABI_VERSION;
+   m.Copy.BufferId = buffer_id;
+   m.Copy.ClientToken = client_token;
+   m.Copy.SourcePitch = stride;
+   m.Copy.Width = width < m.VisW ? width : m.VisW;
+   m.Copy.Height = height < m.VisH ? height : m.VisH;
+   ok = NvxWinsysKmtRawEscape(&nvx_bridge_winsys, &m, sizeof(m)) && m.status == 0;
+   nvx_pt_acquire();
+   if (nvx_pt[slot].hwnd == hwnd)
+      nvx_pt[slot].last = ok;
+   nvx_pt_release();
+   if (!ok) {
+      static volatile LONG fails;
+      if (InterlockedIncrement(&fails) <= 4) {
+         char msg[128];
+         wsprintfA(msg, "WDDM present target copy failed status=%08lx %lux%lu",
+                   (unsigned long)m.status, (unsigned long)m.Copy.Width,
+                   (unsigned long)m.Copy.Height);
+         NvxWglRecordMesaInitStage(msg);
+      }
+   }
+   return ok;
+}
+#else
+#define nvx_pt_present(hdc, id, token, stride, w, h) (-1)
+#endif
+
 /* handle != 0: an nvc0 xf86drm GEM handle owned by this bridge's client.
  * handle == 0: a buffer imported with NVX_ESCAPE_3D_IMPORT_RM (Zink/NVK
  * zero-copy present); buffer_id/client_token name it directly. */
@@ -629,6 +761,12 @@ nvx_wgl_present_gpu_core(HDC hdc, uint32_t handle, uint64_t buffer_id,
          { NVX_PRESENT_COPY_FAIL("bridge winsys not ready"); NVX_PRESENT_COPY_RETURN(0); }
       allocation.BufferId = buffer_id;
       allocation.ClientToken = client_token;
+   }
+   {
+      int pt = nvx_pt_present(hdc, allocation.BufferId, allocation.ClientToken,
+                              stride, width, height);
+      if (pt >= 0)
+         NVX_PRESENT_COPY_RETURN(pt);
    }
    if (GetClipBox(hdc, &clip) == ERROR || !GetDCOrgEx(hdc, &origin))
       { NVX_PRESENT_COPY_FAIL("clip validation failed"); NVX_PRESENT_COPY_RETURN(0); }
