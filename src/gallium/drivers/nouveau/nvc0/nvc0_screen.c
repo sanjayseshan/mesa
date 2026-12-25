@@ -1308,6 +1308,8 @@ nvc0_screen_create(struct nouveau_device *dev)
    PUSH_DATA (push, 0);
 
    /* requires Nvidia provided firmware */
+#ifndef NVX_XP_WIN32_SHIMS
+   /* OpenRM manages privileged GR registers; user channels cannot write them. */
    if (screen->eng3d->oclass >= GM200_3D_CLASS) {
       unsigned reg = screen->eng3d->oclass >= GV100_3D_CLASS ? 0x419ba4 : 0x419f78;
       BEGIN_1IC0(push, NVC0_3D(MACRO_SET_PRIV_REG), 3);
@@ -1315,6 +1317,7 @@ nvc0_screen_create(struct nouveau_device *dev)
       PUSH_DATA (push, 0x00000000);
       PUSH_DATA (push, 0x00000008);
    }
+#endif
 
    PUSH_KICK (push);
 
