@@ -33,7 +33,7 @@
 #define UTIL_FUTEX_SUPPORTED 1
 #elif defined(__OpenBSD__)
 #define UTIL_FUTEX_SUPPORTED 1
-#elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
+#elif defined(_WIN32) && (defined(NVX_XP_FUTEX) || !defined(WINDOWS_NO_FUTEX))
 #define UTIL_FUTEX_SUPPORTED 1
 #else
 #define UTIL_FUTEX_SUPPORTED 0

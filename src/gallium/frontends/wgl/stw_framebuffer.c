@@ -585,6 +585,7 @@ stw_pixelformat_get(HDC hdc)
 }
 
 
+#if !defined(NVX_XP_WIN32_SHIMS)
 BOOL APIENTRY
 DrvPresentBuffers(HDC hdc, LPPRESENTBUFFERS data)
 {
@@ -643,6 +644,7 @@ DrvPresentBuffers(HDC hdc, LPPRESENTBUFFERS data)
 
    return true;
 }
+#endif
 
 
 /**
@@ -666,6 +668,7 @@ stw_framebuffer_present_locked(HDC hdc,
 
       return result;
    }
+#if !defined(NVX_XP_WIN32_SHIMS)
    else if (stw_dev->callbacks.pfnPresentBuffers &&
             stw_dev->stw_winsys->compose) {
       PRESENTBUFFERSCB data;
@@ -682,6 +685,7 @@ stw_framebuffer_present_locked(HDC hdc,
 
       return stw_dev->callbacks.pfnPresentBuffers(hdc, &data);
    }
+#endif
    else {
       struct pipe_screen *screen = stw_dev->screen;
       struct stw_context *ctx = stw_current_context();
