@@ -702,8 +702,14 @@ nvx_winsys_openrm_graphics_class(NVX_WINSYS_DEVICE *device)
     * Ampere A, Ampere B, and Turing classes without a chipset range guess. */
    static const uint32_t candidates[] = { 0x0000c797U, 0x0000c597U,
                                           0x0000c697U };
-   NVX_OPENRM_GPU_CLASSLIST_V2 params;
-   uint32_t i, j;
+   /* The RM control's parameter size is part of its ABI: OpenRM 535 uses a
+    * 160-entry class list, 620 a 200-entry one. Try the newer layout first
+    * and fall back, so one user-mode build runs on either miniport. */
+   struct {
+      uint32_t NumClasses;
+      uint32_t ClassList[200];
+   } params;
+   uint32_t i, j, listMax = 200;
 
    if (!device || !device->OpenRmClientHandle ||
        !device->OpenRmDeviceHandle)
@@ -712,9 +718,20 @@ nvx_winsys_openrm_graphics_class(NVX_WINSYS_DEVICE *device)
    if (!nvx_winsys_rm_control(device, device->OpenRmClientHandle,
                               device->OpenRmDeviceHandle,
                               NVX_OPENRM_CTRL_GPU_GET_CLASSLIST_V2,
-                              &params, sizeof(params)) ||
-       !params.NumClasses ||
-       params.NumClasses > NVX_OPENRM_GPU_CLASSLIST_MAX_SIZE)
+                              &params, sizeof(uint32_t) + 200 * sizeof(uint32_t))) {
+      NVX_OPENRM_GPU_CLASSLIST_V2 legacy;
+      memset(&legacy, 0, sizeof(legacy));
+      if (!nvx_winsys_rm_control(device, device->OpenRmClientHandle,
+                                 device->OpenRmDeviceHandle,
+                                 NVX_OPENRM_CTRL_GPU_GET_CLASSLIST_V2,
+                                 &legacy, sizeof(legacy)))
+         return 0;
+      memset(&params, 0, sizeof(params));
+      params.NumClasses = legacy.NumClasses;
+      memcpy(params.ClassList, legacy.ClassList, sizeof(legacy.ClassList));
+      listMax = NVX_OPENRM_GPU_CLASSLIST_MAX_SIZE;
+   }
+   if (!params.NumClasses || params.NumClasses > listMax)
       return 0;
 
    for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
@@ -933,8 +950,18 @@ NvxWinsysOpenNouveauChannel(NVX_WINSYS_DEVICE *device)
        !result.UserdOffset || !result.GpfifoEntries ||
        result.UserdAperture > 1U || result.UserdAttribute > 2U ||
        !result.ComputeClassEngineId || !result.M2mfClassEngineId ||
-       !result.CopyClassEngineId || !result.TwoDClassEngineId)
+       !result.CopyClassEngineId || !result.TwoDClassEngineId) {
+      char b[400];
+      snprintf(b, sizeof(b), "lease fail sz=%u ver=%u op=%u res=%u ch=%x go=%x co=%x ge=%x gc=%x cc=%x mc=%x tc=%x cp=%x ud=%x gp=%u ua=%u uat=%u ce=%x me=%x cpe=%x tde=%x",
+         (unsigned)result.Size,(unsigned)result.Version,(unsigned)result.Operation,(unsigned)result.Reserved,
+         (unsigned)result.ChannelHandle,(unsigned)result.GraphicsObjectHandle,(unsigned)result.ComputeObjectHandle,
+         (unsigned)result.GraphicsClassEngineId,(unsigned)result.GraphicsClassId,(unsigned)result.ComputeClassId,
+         (unsigned)result.M2mfClassId,(unsigned)result.TwoDClassId,(unsigned)result.CopyClassId,
+         (unsigned)result.UserdOffset,(unsigned)result.GpfifoEntries,(unsigned)result.UserdAperture,(unsigned)result.UserdAttribute,
+         (unsigned)result.ComputeClassEngineId,(unsigned)result.M2mfClassEngineId,(unsigned)result.CopyClassEngineId,(unsigned)result.TwoDClassEngineId);
+      { FILE *lf = fopen("C:\\nvx_lease.log", "a"); if (lf) { fputs(b, lf); fputc(10, lf); fclose(lf); } }
       return 0;
+   }
    device->NouveauChannelHandle = result.ChannelHandle;
    device->NouveauGraphicsObjectHandle = result.GraphicsObjectHandle;
    device->NouveauComputeObjectHandle = result.ComputeObjectHandle;
