@@ -99,6 +99,11 @@ PUSH_KICK(struct nouveau_pushbuf *push)
    simple_mtx_unlock(&ppush->screen->fence.lock);
 }
 
+/* XP's validated miniport batch has finite reference, relocation, and dword
+ * limits. NVC0 may validate references after each draw and defer the kernel
+ * kick until this helper reports that the accumulated batch is near a limit. */
+bool nouveau_pushbuf_xp_batch_limit_reached(struct nouveau_pushbuf *push);
+
 static inline int
 PUSH_VAL(struct nouveau_pushbuf *push)
 {
