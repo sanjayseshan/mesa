@@ -1167,7 +1167,22 @@ nvc0_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
          drawid++;
    }
 
+#if defined(NVX_XP_WIN32_SHIMS)
+   /* Validate and retain this draw's BO references before the context bins
+    * are reset below. Defer the escape until the shared push stream reaches
+    * a conservative batch limit. */
+   if (PUSH_VAL(push)) {
+#if defined(NVX_ENABLE_PERF_PROFILE)
+      extern void NvxWglRecordNouveauCoalesceValidationKick(void);
+      NvxWglRecordNouveauCoalesceValidationKick();
+#endif
+      PUSH_KICK(push);
+   } else if (nouveau_pushbuf_xp_batch_limit_reached(push)) {
+      PUSH_KICK(push);
+   }
+#else
    PUSH_KICK(push);
+#endif
    simple_mtx_unlock(&nvc0->screen->state_lock);
 
    nvc0->base.kick_notify = nvc0_default_kick_notify;
