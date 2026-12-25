@@ -656,8 +656,19 @@ MesaPresent(struct pipe_screen *screen, struct pipe_context *ctx,
 #if defined(WIN9X)
    /* Prefer the CE/scanout GPU copy; the CPU readback below is ~3 MB per
     * frame at 1024x768 and is only a fallback. */
+#ifdef NVX_ENABLE_ZINK
+   if (use_nouveau && !pSrcRect && !pDstRect) {
+      if (!memcmp(screen->get_name(screen), "zink", 4)) {
+         if (nvx_zink_present_gpu(screen, ctx, res, dc))
+            return TRUE;
+      } else if (nvx_wgl_present_gpu(screen, ctx, res, dc)) {
+         return TRUE;
+      }
+   }
+#else
    if (use_nouveau && !pSrcRect && !pDstRect && nvx_wgl_present_gpu(screen, ctx, res, dc))
       return TRUE;
+#endif
    if (ctx && ctx->texture_map && ctx->texture_unmap) {
       struct pipe_box box;
       struct pipe_transfer *transfer = NULL;
