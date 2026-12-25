@@ -9,11 +9,12 @@
 #include "util/log.h"
 #include "util/macros.h"
 
-#include <libelf.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef USE_LIBELF
+#include <libelf.h>
 
 /* these symbols are not defined in the libelf lib used for android in CI */
 #ifndef ELF64_ST_VISIBILITY
@@ -385,6 +386,31 @@ nv_cubin_module_fini(struct nv_cubin_module *module)
    free(module->functions);
    module->functions = NULL;
 }
+
+#else /* !USE_LIBELF */
+
+/* NVX: legacy-Windows NVK builds have no libelf. Cubin import
+ * (VK_NVX_binary_import) is not advertised there; parsing always fails. */
+bool
+nv_cubin_module_init(struct nv_cubin_module *module, const void *data,
+                     size_t size)
+{
+   (void)data;
+   (void)size;
+   memset(module, 0, sizeof(*module));
+   mesa_loge("nvk cubin: built without libelf");
+   return false;
+}
+
+void
+nv_cubin_module_fini(struct nv_cubin_module *module)
+{
+   free(module->functions);
+   module->functions = NULL;
+   module->function_count = 0;
+}
+
+#endif /* USE_LIBELF */
 
 const struct nv_cubin_function *
 nv_cubin_module_find_function(const struct nv_cubin_module *module,

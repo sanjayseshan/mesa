@@ -2170,7 +2170,9 @@ if dep_elf.found()
   pre_args += '-DUSE_LIBELF'
 elif with_gallium_radeonsi and with_gfx_compute
   error('Gallium driver radeonsi requires libelf')
-elif with_nouveau_vk
+elif with_nouveau_vk and host_machine.system() != 'windows'
+  # NVX: the legacy-Windows NVK build has no libelf; it only loses the
+  # cubin parser (VK_NVX_binary_import), see src/nouveau/cubin/nv_cubin.c.
   error('NVK requires libelf')
 endif
 
