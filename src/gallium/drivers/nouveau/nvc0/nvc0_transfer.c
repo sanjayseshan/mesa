@@ -351,7 +351,8 @@ nvc0_mt_transfer_can_map_directly(struct nv50_miptree *mt)
 {
    if (mt->base.domain == NOUVEAU_BO_VRAM)
       return false;
-   if (mt->base.base.usage != PIPE_USAGE_STAGING)
+   if (mt->base.base.usage != PIPE_USAGE_STAGING &&
+       !(mt->base.base.bind & (PIPE_BIND_SHARED | PIPE_BIND_LINEAR)))
       return false;
    return !nouveau_bo_memtype(mt->base.bo);
 }
@@ -387,8 +388,13 @@ nvc0_miptree_transfer_map(struct pipe_context *pctx,
 
    if (nvc0_mt_transfer_can_map_directly(mt)) {
       ret = !nvc0_mt_sync(nvc0, mt, usage);
-      if (!ret)
-         ret = BO_MAP(nvc0->base.screen, mt->base.bo, 0, NULL);
+      if (!ret) {
+         if (usage & PIPE_MAP_READ)
+            flags |= NOUVEAU_BO_RD;
+         if (usage & PIPE_MAP_WRITE)
+            flags |= NOUVEAU_BO_WR;
+         ret = BO_MAP(nvc0->base.screen, mt->base.bo, flags, nvc0->base.client);
+      }
       if (ret &&
           (usage & PIPE_MAP_DIRECTLY))
          return NULL;
