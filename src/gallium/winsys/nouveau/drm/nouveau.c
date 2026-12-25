@@ -892,6 +892,8 @@ nouveau_bo_set_prime(struct nouveau_bo *bo, int *prime_fd)
 static inline struct nouveau_pushbuf *
 cli_push_get(struct nouveau_client *client, struct nouveau_bo *bo)
 {
+   if (!client)
+      return NULL;
    struct nouveau_client_priv *pcli = nouveau_client(client);
    struct nouveau_pushbuf *push = NULL;
    if (pcli->kref_nr > bo->handle)
@@ -902,6 +904,8 @@ cli_push_get(struct nouveau_client *client, struct nouveau_bo *bo)
 static inline struct drm_nouveau_gem_pushbuf_bo *
 cli_kref_get(struct nouveau_client *client, struct nouveau_bo *bo)
 {
+   if (!client)
+      return NULL;
    struct nouveau_client_priv *pcli = nouveau_client(client);
    struct drm_nouveau_gem_pushbuf_bo *kref = NULL;
    if (pcli->kref_nr > bo->handle)
