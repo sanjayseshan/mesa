@@ -3,8 +3,8 @@
 
 subdir('headers')
 subdir('drm')
-subdir('winsys')
 if with_nouveau_vk
+  subdir('winsys')
   subdir('rust')
   subdir('nil')
   subdir('compiler')
