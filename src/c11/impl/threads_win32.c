@@ -452,7 +452,12 @@ thrd_sleep(const struct timespec *time_point, struct timespec *remaining)
 void
 thrd_yield(void)
 {
+#if defined(NVX_WIN98_DIOC)
+    /* SwitchToThread was added after Win9x; yield the current time slice. */
+    Sleep(0);
+#else
     SwitchToThread();
+#endif
 }
 
 

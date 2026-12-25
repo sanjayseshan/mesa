@@ -116,6 +116,7 @@ os_log_message(const char *message)
 #if DETECT_OS_WINDOWS
    OutputDebugStringA(message);
 #if !defined(_GAMING_XBOX)
+#if !defined(NVX_WIN98_DIOC)
    if(GetConsoleWindow() && !IsDebuggerPresent()) {
       fflush(stdout);
       fputs(message, fout);
@@ -125,6 +126,13 @@ os_log_message(const char *message)
       fputs(message, fout);
       fflush(fout);
    }
+#else
+   /* Win98 has no console-window or debugger-presence query. */
+   if (fout != stderr) {
+      fputs(message, fout);
+      fflush(fout);
+   }
+#endif
 #endif
 #else /* !DETECT_OS_WINDOWS */
    fflush(stdout);
@@ -322,6 +330,13 @@ os_get_total_physical_memory(uint64_t *size)
    *size = (uint64_t)info.max_pages * (uint64_t)B_PAGE_SIZE;
    return true;
 #elif DETECT_OS_WINDOWS
+#if defined(NVX_WIN98_DIOC)
+   MEMORYSTATUS status;
+   status.dwLength = sizeof(status);
+   GlobalMemoryStatus(&status);
+   *size = status.dwTotalPhys;
+   return true;
+#else
    MEMORYSTATUSEX status;
    BOOL ret;
 
@@ -329,6 +344,7 @@ os_get_total_physical_memory(uint64_t *size)
    ret = GlobalMemoryStatusEx(&status);
    *size = status.ullTotalPhys;
    return (ret == true);
+#endif
 #elif DETECT_OS_FUCHSIA
    *size = zx_system_get_physmem();
    return true;
@@ -382,6 +398,13 @@ os_get_available_system_memory(uint64_t *size)
    *size = MIN2(mem_available, rl.rlim_cur);
    return true;
 #elif DETECT_OS_WINDOWS
+#if defined(NVX_WIN98_DIOC)
+   MEMORYSTATUS status;
+   status.dwLength = sizeof(status);
+   GlobalMemoryStatus(&status);
+   *size = status.dwAvailPhys;
+   return true;
+#else
    MEMORYSTATUSEX status;
    BOOL ret;
 
@@ -389,6 +412,7 @@ os_get_available_system_memory(uint64_t *size)
    ret = GlobalMemoryStatusEx(&status);
    *size = status.ullAvailPhys;
    return (ret == true);
+#endif
 #elif DETECT_OS_APPLE
    vm_statistics64_data_t vm_stats;
    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;

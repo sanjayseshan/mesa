@@ -45,6 +45,12 @@
 bool
 disk_cache_get_function_identifier(void *ptr, struct mesa_sha1 *ctx)
 {
+#if defined(NVX_WIN98_DIOC)
+   /* Win98 has no GetModuleHandleExW. Do not key a cache on file identity. */
+   (void)ptr;
+   (void)ctx;
+   return false;
+#else
    HMODULE mod = NULL;
    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                       (LPCWSTR)ptr,
@@ -75,6 +81,7 @@ disk_cache_get_function_identifier(void *ptr, struct mesa_sha1 *ctx)
       _mesa_sha1_update(ctx, &time, sizeof(time));
    CloseHandle(mod_as_file);
    return ret;
+#endif
 }
 
 #endif
