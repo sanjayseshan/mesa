@@ -26,6 +26,13 @@
 #include "nouveau_fence.h"
 #include "util/os_time.h"
 
+#if defined(NVX_XP_WIN32_SHIMS)
+void NvxWglRecordNouveauPushbufItem(unsigned int, unsigned int,
+                                    unsigned int, unsigned int,
+                                    unsigned int, unsigned int,
+                                    unsigned int, unsigned int);
+#endif
+
 #if DETECT_OS_POSIX
 #include <sched.h>
 #endif
@@ -37,12 +44,20 @@ bool
 nouveau_fence_new(struct nouveau_context *nv, struct nouveau_fence **fence)
 {
    struct nouveau_fence *new_fence = CALLOC_STRUCT(nouveau_fence);
-   if (!new_fence)
+   if (!new_fence) {
+#if defined(NVX_XP_WIN32_SHIMS)
+      NvxWglRecordNouveauPushbufItem(29U, 0U, 1U, 0U, 0U, 0U, 0U, 0U);
+#endif
       return false;
+   }
 
    int ret = nouveau_bo_new(nv->screen->device, NOUVEAU_BO_GART, 0x1000, 0x1000, NULL, &new_fence->bo);
    if (ret) {
       FREE(new_fence);
+#if defined(NVX_XP_WIN32_SHIMS)
+      NvxWglRecordNouveauPushbufItem(29U, 0U, 2U, (unsigned int)ret,
+                                     0U, 0U, 0U, 0U);
+#endif
       return false;
    }
 
@@ -156,6 +171,20 @@ _nouveau_fence_update(struct nouveau_screen *screen, bool flushed)
    struct nouveau_fence *next = NULL;
    struct nouveau_fence_list *fence_list = &screen->fence;
    u32 sequence = fence_list->update(&screen->base);
+
+#if defined(NVX_XP_WIN32_SHIMS)
+   /* Bounded progress evidence for retained fence BOs. Never mark a fence
+    * complete from the submitted sequence: only the GPU-written ack counts. */
+   static unsigned int last_trace_sequence;
+   if (fence_list->sequence - last_trace_sequence >= 4096U) {
+      last_trace_sequence = fence_list->sequence;
+      NvxWglRecordNouveauPushbufItem(37U, fence_list->sequence,
+         sequence, fence_list->sequence_ack,
+         fence_list->head ? fence_list->head->sequence : 0U,
+         fence_list->tail ? fence_list->tail->sequence : 0U,
+         flushed, 0U);
+   }
+#endif
 
    simple_mtx_assert_locked(&fence_list->lock);
 
@@ -284,8 +313,17 @@ void
 _nouveau_fence_next(struct nouveau_context *nv)
 {
    struct nouveau_fence_list *fence_list = &nv->screen->fence;
+   struct nouveau_fence *new_fence = NULL;
 
    simple_mtx_assert_locked(&fence_list->lock);
+
+   /* Preserve the current fence if allocating its replacement fails. A NULL
+    * nv->fence makes the next kick dereference a null pointer here. */
+   if (!nv->fence) {
+      if (nouveau_fence_new(nv, &new_fence))
+         nv->fence = new_fence;
+      return;
+   }
 
    if (nv->fence->state < NOUVEAU_FENCE_STATE_EMITTING) {
       if (p_atomic_read(&nv->fence->ref) > 1)
@@ -294,9 +332,12 @@ _nouveau_fence_next(struct nouveau_context *nv)
          return;
    }
 
+   if (!nouveau_fence_new(nv, &new_fence))
+      return;
+
    _nouveau_fence_ref(NULL, &nv->fence);
 
-   nouveau_fence_new(nv, &nv->fence);
+   nv->fence = new_fence;
 }
 
 void
