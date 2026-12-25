@@ -192,9 +192,12 @@ debug_describe_zink_resource_object(char *buf, const struct zink_resource_object
    sprintf(buf, "zink_resource_object");
 }
 
+static int nvx_obj_live;
+
 void
 zink_destroy_resource_object(struct zink_screen *screen, struct zink_resource_object *obj)
 {
+   nvx_obj_live--;
    if (obj->is_buffer) {
       while (util_dynarray_contains(&obj->views, VkBufferView))
          VKSCR(DestroyBufferView)(screen->dev, util_dynarray_pop(&obj->views, VkBufferView), NULL);
@@ -221,6 +224,7 @@ zink_destroy_resource_object(struct zink_screen *screen, struct zink_resource_ob
    }
 
    simple_mtx_destroy(&obj->view_lock);
+   u_rwlock_destroy(&obj->copy_lock);
    if (obj->dt) {
       FREE(obj->bo); //this is a dummy struct
    } else
@@ -1048,6 +1052,18 @@ allocate_bo(struct zink_screen *screen, const struct pipe_resource *templ,
       assert(zink_mem_type_idx_from_types(screen, heap, reqs->memoryTypeBits) != UINT32_MAX);
    }
 
+   {
+      static unsigned nvx_hv_create[ZINK_HEAP_MAX];
+      static uint64_t nvx_hv_bytes[ZINK_HEAP_MAX];
+      if (heap < ZINK_HEAP_MAX) {
+         unsigned n = ++nvx_hv_create[heap];
+         nvx_hv_bytes[heap] += reqs->size;
+         if (heap >= ZINK_HEAP_HOST_VISIBLE_COHERENT && (n <= 64 || (n & 63) == 0))
+            mesa_loge("NVXHV heap=%u n=%u total=%" PRIu64 " size=%" PRIu64 " target=%u bind=0x%x usage=%u flags=0x%x w=%u h=%u fmt=%u live=%d",
+                      heap, n, nvx_hv_bytes[heap], (uint64_t)reqs->size, templ->target, templ->bind, templ->usage, templ->flags,
+                      templ->width0, templ->height0, templ->format, nvx_obj_live);
+      }
+   }
    while (1) {
       /* iterate over all available memory types to reduce chance of oom */
       for (unsigned i = 0; !obj->bo && i < screen->heap_count[heap]; i++) {
@@ -1472,6 +1488,7 @@ resource_object_create(struct zink_screen *screen, const struct pipe_resource *t
    simple_mtx_init(&obj->view_lock, mtx_plain);
    util_dynarray_init(&obj->views, NULL);
    u_rwlock_init(&obj->copy_lock);
+   nvx_obj_live++;
    obj->unordered_read = true;
    obj->unordered_write = true;
    obj->unsync_access = true;

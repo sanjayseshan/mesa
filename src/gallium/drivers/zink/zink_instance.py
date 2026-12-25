@@ -128,9 +128,17 @@ impl_code = """
 #include "zink_instance.h"
 #include "zink_screen.h"
 
+#ifdef NVX_NVK_DLL
+static VKAPI_ATTR VkResult VKAPI_CALL nvx_no_layers(uint32_t *n, VkLayerProperties *p) { (void)p; *n = 0; return VK_SUCCESS; }
+#endif
 VkInstance
 zink_create_instance(struct zink_screen *screen, struct zink_instance_info *instance_info)
 {
+#ifdef NVX_NVK_DLL
+#define nvx_ilog(...) do { FILE *lf = fopen("C:/nvx_zink_trace.log", "a"); if (lf) { fprintf(lf, __VA_ARGS__); fputc(10, lf); fclose(lf); } } while (0)
+#else
+#define nvx_ilog(...) ((void)0)
+#endif
    /* reserve one slot for MoltenVK */
    const char *layers[${len(layers) + 1}] = {0};
    uint32_t num_layers = 0;
@@ -152,9 +160,14 @@ zink_create_instance(struct zink_screen *screen, struct zink_instance_info *inst
 
    GET_PROC_ADDR_INSTANCE_LOCAL(screen, NULL, EnumerateInstanceExtensionProperties);
    GET_PROC_ADDR_INSTANCE_LOCAL(screen, NULL, EnumerateInstanceLayerProperties);
+#ifdef NVX_NVK_DLL
+   if (!vk_EnumerateInstanceLayerProperties) vk_EnumerateInstanceLayerProperties = nvx_no_layers;
+#endif
    if (!vk_EnumerateInstanceExtensionProperties ||
-       !vk_EnumerateInstanceLayerProperties)
+       !vk_EnumerateInstanceLayerProperties) {
+      nvx_ilog("instance: enumerate procs missing ext=%p layer=%p", (void*)vk_EnumerateInstanceExtensionProperties, (void*)vk_EnumerateInstanceLayerProperties);
       return false;
+   }
 
    // Build up the extensions from the reported ones but only for the unnamed layer
    uint32_t extension_count = 0;
@@ -262,10 +275,12 @@ zink_create_instance(struct zink_screen *screen, struct zink_instance_info *inst
    ici.enabledLayerCount = num_layers;
 
    GET_PROC_ADDR_INSTANCE_LOCAL(screen, NULL, CreateInstance);
+   nvx_ilog("instance: CreateInstance=%p exts=%u layers=%u api=0x%x", (void*)vk_CreateInstance, num_extensions, num_layers, (unsigned)ai.apiVersion);
    assert(vk_CreateInstance);
 
    VkInstance instance;
    VkResult err = vk_CreateInstance(&ici, NULL, &instance);
+   nvx_ilog("instance: vkCreateInstance -> %d", (int)err);
    if (err != VK_SUCCESS) {
       if (!screen->driver_name_is_inferred)
           mesa_loge("ZINK: vkCreateInstance failed (%s)", vk_Result_to_str(err));

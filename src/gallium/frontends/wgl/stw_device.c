@@ -101,7 +101,11 @@ init_screen(const struct stw_winsys *stw_winsys, HDC hdc)
 
    stw_dev->fscreen->screen = screen;
    stw_dev->screen = screen;
+#if defined(NVX_NVK_DLL) || defined(NVX_STATIC_NVK)
+   stw_dev->zink = false; /* NVX: no kopper/WSI; presented by readback */
+#else
    stw_dev->zink = !memcmp(screen->get_name(screen), "zink", 4);
+#endif
 
    stw_dev->max_2d_length = screen->caps.max_texture_2d_size;
    return true;

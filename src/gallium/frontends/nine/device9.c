@@ -503,6 +503,7 @@ NineDevice9_ctor( struct NineDevice9 *This,
         struct pipe_sampler_view templ;
         struct pipe_sampler_state samp;
         memset(&tmplt, 0, sizeof(tmplt));
+        memset(&templ, 0, sizeof(templ));
         memset(&samp, 0, sizeof(samp));
 
         tmplt.target = PIPE_TEXTURE_2D;
