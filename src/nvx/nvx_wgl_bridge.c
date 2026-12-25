@@ -923,7 +923,7 @@ nvx_wgl_nvx_adapter_create(void)
    return 1;
 }
 
-/* Renderer selection: NVX_RENDERER=nvc0 (default) | zink | auto (zink, then nvc0).
+/* Renderer selection: NVX_RENDERER=auto (default: zink, then nvc0) | zink | nvc0.
  * Zink (Gallium over the statically linked NVK ICD) exists only in builds
  * compiled with NVX_ENABLE_ZINK; nvc0 remains the fallback everywhere. */
 #ifdef NVX_ENABLE_ZINK
@@ -1079,7 +1079,12 @@ static struct pipe_screen *nvx_try_zink_screen(const char *tag)
          fclose(f);
       }
    }
-   if (!r || (strcmp(r, "zink") && strcmp(r, "auto")))
+   /* No setting means auto: Zink on NVK first, Gallium nouveau (nvc0) as the
+    * fallback, on every OS including the no-SSE2 NT4/Win98 builds. Only an
+    * explicit "nvc0" skips Zink. */
+   if (!r || !*r)
+      r = "auto";
+   if (strcmp(r, "zink") && strcmp(r, "auto"))
       return NULL;
    nvx_wgl_zlog("zink requested; creating screen", 0);
    {
