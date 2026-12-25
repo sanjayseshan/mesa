@@ -20,10 +20,12 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <stdio.h>
 #include <fcntl.h>
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
 
 #include <nvif/class.h>
 
@@ -31,6 +33,7 @@
 #include "nouveau_screen.h"
 #include "nouveau_context.h"
 #include "nouveau_vp3_video.h"
+#include "util/os_mman.h"
 
 #include "util/u_video.h"
 #include "util/format/u_format.h"
@@ -360,7 +363,7 @@ nouveau_vp3_load_firmware(struct nouveau_vp3_decoder *dec,
       default:
          return 1;
    }
-   munmap(dec->fw_bo->map, dec->fw_bo->size);
+   os_munmap(dec->fw_bo->map, dec->fw_bo->size);
    dec->fw_bo->map = NULL;
    return 0;
 }
