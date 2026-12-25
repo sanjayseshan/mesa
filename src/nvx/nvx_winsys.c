@@ -264,7 +264,7 @@ nvx_winsys_rm_alloc(NVX_WINSYS_DEVICE *device, uint32_t root,
                          &api, sizeof(api)) || api.status != 0 ||
        !api.hObjectNew) {
       NvxWinsysLastRmAllocClass = class_id;
-      NvxWinsysLastRmAllocStatus = api.status ? api.status : 0xFFFFFFF0u;
+      NvxWinsysLastRmAllocStatus = api.status ? (uint32_t)api.status : 0xFFFFFFF0u;
       return 0;
    }
    *handle = api.hObjectNew;
