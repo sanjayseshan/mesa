@@ -3496,7 +3496,6 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
    }
 
    check_hic_shader_read(screen);
-   fixup_driver_props(screen);
 
    init_driver_workarounds(screen); nvx_zstage(__LINE__);
 

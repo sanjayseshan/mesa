@@ -34,7 +34,7 @@
  * addresses and the miniport's NVK_EXEC rejects anything higher. */
 #define NVKMD_NVX_HEAP_START ((uint64_t)1 << 32)
 #define NVKMD_NVX_HEAP_END   ((uint64_t)1 << 40)
-#define NVKMD_NVX_HEAP_SIZE  ((uint64_t)32 << 30)
+#define NVKMD_NVX_HEAP_SIZE  ((uint64_t)8 << 30)
 #define NVKMD_NVX_PAGE       ((uint32_t)4096)
 
 /* RM classes / flags used below (from OpenRM headers) */
@@ -71,6 +71,9 @@ _Static_assert(sizeof(struct nvx_rm_mem_alloc_params) == 120, "NV_MEMORY_ALLOCAT
 #define NVX_OS46_FLAGS_PAGE_SIZE_4KB     (1u << 8)
 #define NVX_OS32_ALLOC_FLAGS_VIRTUAL     0x00080000u
 #define NVX_OS32_ALLOC_FLAGS_USE_BEGIN_END 0x00020000u
+/* NVOS32_ALLOC_FLAGS_LAZY: do not pin page tables for the reservation; RM allocates them
+ * when ranges are mapped and frees them on unmap (as nouveau's VM_BIND does on Linux). */
+#define NVX_OS32_ALLOC_FLAGS_LAZY        0x00000400u
 #define NVX_RM_CLASS_NV50_MEMORY_VIRTUAL 0x50a0
 #define NVX_OS46_FLAGS_PAGE_KIND_VIRTUAL (1u << 3)
 #define NVX_OS32_TYPE_DEPTH              1u
