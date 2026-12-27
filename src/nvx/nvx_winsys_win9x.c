@@ -72,6 +72,11 @@ nvx_win9x_ioctl(uint32_t escape)
 
 static HANDLE g_nvx_vxd_saved;
 
+/* Replacement for a VxD handle that went invalid. Win9x can hand out handle
+ * value 0, so presence is tracked separately from the value. */
+static HANDLE volatile reopened;
+static LONG volatile have_reopened;
+
 static int
 nvx_winsys_escape_vxd(void *opaque, uint32_t escape, uint32_t input_bytes,
                       const void *input, uint32_t output_bytes, void *output)
@@ -79,10 +84,9 @@ nvx_winsys_escape_vxd(void *opaque, uint32_t escape, uint32_t input_bytes,
    HANDLE vxd = (HANDLE)opaque;
    DWORD ioctl_code = nvx_win9x_ioctl(escape);
    DWORD bytes_returned = 0;
-   static HANDLE reopened;
    static unsigned long ncalls;
    ncalls++;
-   if (reopened) vxd = reopened;
+   if (have_reopened) vxd = reopened;
    if ((ncalls & 1023) == 0) {
       /* Handle-leak probe: Win9x hands out the lowest free slot, so a value
        * that climbs over time means the process is leaking handles. */
@@ -126,7 +130,7 @@ nvx_winsys_escape_vxd(void *opaque, uint32_t escape, uint32_t input_bytes,
       }
    }
 
-   if (!vxd || vxd == INVALID_HANDLE_VALUE || !ioctl_code ||
+   if ((!vxd && !have_reopened) || vxd == INVALID_HANDLE_VALUE || !ioctl_code ||
        (input_bytes && !input) || (output_bytes && !output))
       return 0;
 
@@ -135,7 +139,15 @@ nvx_winsys_escape_vxd(void *opaque, uint32_t escape, uint32_t input_bytes,
        (output_bytes && bytes_returned != output_bytes)) {
       static int nfail;
       DWORD e0 = GetLastError();
-      if (e0 == 6 && !reopened) {
+      {
+         extern unsigned g_nvx_esc_err, g_nvx_esc_ret, g_nvx_esc_h, g_nvx_esc_code;
+         g_nvx_esc_err = e0; g_nvx_esc_ret = bytes_returned;
+         g_nvx_esc_h = (unsigned)(uintptr_t)vxd; g_nvx_esc_code = ioctl_code;
+      }
+      if (e0 == 6) {
+         /* The handle can be closed under us more than once per process, so
+          * reopen every time; otherwise every later escape (including fence
+          * queries) fails and looks like a GPU hang. */
          HANDLE nh = CreateFileA("\\\\.\\NVX", 0, 0, NULL, 0, FILE_FLAG_DELETE_ON_CLOSE, NULL);
          DWORD ne = GetLastError(), nb = 0;
          int ok = (nh != INVALID_HANDLE_VALUE) &&
@@ -147,7 +159,8 @@ nvx_winsys_escape_vxd(void *opaque, uint32_t escape, uint32_t input_bytes,
             n = wsprintfA(b, "reopen h=%lx ok=%d err=%lu ncalls=%lu t=%lu\r\n", (DWORD)nh, ok, ne, ncalls, GetTickCount());
             WriteFile(f, b, n, &n, NULL); CloseHandle(f);
          }
-         if (ok) { reopened = nh; return output_bytes ? (int)nb : 1; }
+         if (nh != INVALID_HANDLE_VALUE) { reopened = nh; have_reopened = 1; }
+         if (ok) return output_bytes ? (int)nb : 1;
       }
       HANDLE probe = CreateEventA(NULL, FALSE, FALSE, NULL);
       DWORD ft = (DWORD)probe; if (probe) CloseHandle(probe);
@@ -184,7 +197,9 @@ nvx_winsys_release_vxd(void *opaque)
          WriteFile(f, b, n, &n, NULL); CloseHandle(f);
       }
    }
-   if (vxd && vxd != INVALID_HANDLE_VALUE)
+   /* Once a handle has died its value may belong to another object, so do
+    * not close it again. */
+   if (vxd && vxd != INVALID_HANDLE_VALUE && !have_reopened)
       CloseHandle(vxd);
 }
 

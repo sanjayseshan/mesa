@@ -26,13 +26,10 @@ nvx_xp_condition_init(PCONDITION_VARIABLE cond)
       (nvx_xp_condition_state *)calloc(1, sizeof(*state));
    if (!state)
       return FALSE;
+   /* The semaphore exists only while somebody waits. Native condition
+    * variables hold no handle, so callers may never destroy them; a handle
+    * per object leaked until Win98's handle table overflowed. */
    InitializeCriticalSection(&state->guard);
-   state->semaphore = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
-   if (!state->semaphore) {
-      DeleteCriticalSection(&state->guard);
-      free(state);
-      return FALSE;
-   }
    cond->Ptr = state;
    return TRUE;
 }
@@ -43,7 +40,8 @@ nvx_xp_condition_destroy(PCONDITION_VARIABLE cond)
    nvx_xp_condition_state *state = nvx_xp_condition_get(cond);
    if (!state)
       return;
-   CloseHandle(state->semaphore);
+   if (state->semaphore)
+      CloseHandle(state->semaphore);
    DeleteCriticalSection(&state->guard);
    free(state);
    cond->Ptr = NULL;
@@ -76,6 +74,12 @@ nvx_xp_condition_wait(PCONDITION_VARIABLE cond, PCRITICAL_SECTION mutex,
    if (!state)
       return FALSE;
    EnterCriticalSection(&state->guard);
+   if (!state->semaphore)
+      state->semaphore = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
+   if (!state->semaphore) {
+      LeaveCriticalSection(&state->guard);
+      return FALSE;
+   }
    state->waiters++;
    LeaveCriticalSection(mutex);
    LeaveCriticalSection(&state->guard);
@@ -95,6 +99,11 @@ nvx_xp_condition_wait(PCONDITION_VARIABLE cond, PCRITICAL_SECTION mutex,
          else
             state->wakeups--;
       }
+   }
+   if (state->waiters == 0) {
+      CloseHandle(state->semaphore);
+      state->semaphore = NULL;
+      state->wakeups = 0;
    }
    LeaveCriticalSection(&state->guard);
    EnterCriticalSection(mutex);
@@ -123,11 +132,19 @@ nvx_xp_rwlock_rdlock(void **slot)
    nvx_xp_rwlock_state *state = nvx_xp_rwlock_get(slot);
    EnterCriticalSection(&state->guard);
    while (state->writer_active || state->waiting_writers > 0) {
+      if (!state->readers_done)
+         state->readers_done = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
       state->waiting_readers++;
       LeaveCriticalSection(&state->guard);
-      WaitForSingleObject(state->readers_done, INFINITE);
+      if (state->readers_done)
+         WaitForSingleObject(state->readers_done, INFINITE);
+      else
+         Sleep(1);
       EnterCriticalSection(&state->guard);
-      state->waiting_readers--;
+      if (--state->waiting_readers == 0 && state->readers_done) {
+         CloseHandle(state->readers_done);
+         state->readers_done = NULL;
+      }
    }
    state->active_readers++;
    LeaveCriticalSection(&state->guard);
@@ -150,11 +167,19 @@ nvx_xp_rwlock_wrlock(void **slot)
    EnterCriticalSection(&state->guard);
    state->waiting_writers++;
    while (state->writer_active || state->active_readers > 0) {
+      if (!state->writers_done)
+         state->writers_done = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
       LeaveCriticalSection(&state->guard);
-      WaitForSingleObject(state->writers_done, INFINITE);
+      if (state->writers_done)
+         WaitForSingleObject(state->writers_done, INFINITE);
+      else
+         Sleep(1);
       EnterCriticalSection(&state->guard);
    }
-   state->waiting_writers--;
+   if (--state->waiting_writers == 0 && state->writers_done) {
+      CloseHandle(state->writers_done);
+      state->writers_done = NULL;
+   }
    state->writer_active = TRUE;
    LeaveCriticalSection(&state->guard);
 }

@@ -307,7 +307,18 @@ thrd_create(thrd_t *thr, thrd_start_t func, void *arg)
     pack->func = func;
     pack->arg = arg;
     unsigned nvx_tid; /* Win9x rejects a NULL thread id pointer */
-    handle = _beginthreadex(NULL, 0, impl_thrd_routine, pack, CREATE_SUSPENDED, &nvx_tid);
+    /* Stack size 0 means the host application's default, often 1 MB, which
+     * the NIR/NAK compiler threads overflow. Linux gives threads 8 MB. XP and
+     * later can reserve that without committing it; older Windows only takes
+     * a commit size (which also grows the reservation), so ask for less. */
+    const DWORD ver = GetVersion();
+    const bool can_reserve = !(ver & 0x80000000u) &&
+        (LOBYTE(ver) > 5 || (LOBYTE(ver) == 5 && HIBYTE(LOWORD(ver)) >= 1));
+    handle = _beginthreadex(NULL, can_reserve ? 8u << 20 : 4u << 20,
+                            impl_thrd_routine, pack,
+                            CREATE_SUSPENDED |
+                            (can_reserve ? 0x00010000u /* STACK_SIZE_PARAM_IS_A_RESERVATION */ : 0u),
+                            &nvx_tid);
     if (handle == 0) {
         free(pack);
         if (errno == EAGAIN || errno == EACCES)

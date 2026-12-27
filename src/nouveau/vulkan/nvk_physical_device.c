@@ -19,6 +19,9 @@
 #include "nvkmd/nouveau/nvkmd_nouveau.h"
 #include "git_sha1.h"
 #include "util/detect_os.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "util/u_debug.h"
 #include "util/disk_cache.h"
 #include "util/mesa-sha1.h"
@@ -1473,7 +1476,11 @@ NVXT(3);
 
       if (pdev->info.cls_eng3d >= MAXWELL_A &&
 #ifdef _WIN32
-          debug_get_bool_option("NVX_NVK_BAR_HEAP", sizeof(void *) == 8) &&
+          /* Off under WDDM (Vista+): there BAR1 also holds the permanently
+           * mapped dxgkrnl segment, and Zink's mapped upload slabs exhaust
+           * what is left (maps then fail). Uploads go through system memory. */
+          debug_get_bool_option("NVX_NVK_BAR_HEAP",
+                                sizeof(void *) == 8 && LOBYTE(GetVersion()) < 6) &&
 #endif
           true) {
          pdev->mem_types[pdev->mem_type_count++] = (VkMemoryType) {

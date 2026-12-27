@@ -21,6 +21,7 @@
 #include "vk_sync.h"
 #include "vk_alloc.h"
 #include "util/os_time.h"
+#include "util/log.h"
 #include "util/simple_mtx.h"
 
 #include "nvx_winsys.h"
@@ -771,6 +772,7 @@ nvx_sync_wait_many(struct vk_device *d, uint32_t n, const struct vk_sync_wait *w
 {
    /* WAIT_PENDING: the point only has to be submitted, not completed. */
    const bool pending_only = (flags & VK_SYNC_WAIT_PENDING) != 0;
+   uint64_t report_at = os_time_get_nano() + 5000000000ull;
    for (unsigned spin = 0;; spin++) {
       uint32_t done = 0;
       uint64_t block_fence = 0;
@@ -793,11 +795,47 @@ nvx_sync_wait_many(struct vk_device *d, uint32_t n, const struct vk_sync_wait *w
       const uint64_t now = os_time_get_nano();
       if (now >= abs_timeout_ns)
          return VK_TIMEOUT;
+      if (now >= report_at) {
+         /* Stall report: which point is waited for and what was submitted. */
+         report_at = now + 10000000000ull;
+         simple_mtx_lock(&nvx_sync_mtx);
+         for (uint32_t i = 0; i < n && i < 4; i++) {
+            const struct nvx_cpu_sync *s = (const struct nvx_cpu_sync *)waits[i].sync;
+            mesa_loge("NVXSTALL i=%u/%u sync=%p tl=%d want=%u value=%u npend=%u "
+                      "pend0=%u@%u last=%u@%u completed=%u block=%u",
+                      i, n, (void *)s,
+                      (waits[i].sync->flags & VK_SYNC_IS_TIMELINE) != 0,
+                      (unsigned)waits[i].wait_value, (unsigned)s->value, s->npend,
+                      s->npend ? (unsigned)s->pend_value[0] : 0,
+                      s->npend ? (unsigned)s->pend_fence[0] : 0,
+                      s->npend ? (unsigned)s->pend_value[s->npend - 1] : 0,
+                      s->npend ? (unsigned)s->pend_fence[s->npend - 1] : 0,
+                      s->ws ? (unsigned)s->ws->CompletedFence : 0,
+                      (unsigned)block_fence);
+         }
+         simple_mtx_unlock(&nvx_sync_mtx);
+         if (block_ws) {
+            extern int g_nvx_wait_why;
+            g_nvx_wait_why = 0;
+            extern unsigned g_nvx_esc_err, g_nvx_esc_ret, g_nvx_esc_h, g_nvx_esc_code;
+            g_nvx_esc_err = g_nvx_esc_ret = g_nvx_esc_h = g_nvx_esc_code = 0;
+            const bool ok = nvx_fence_retired(block_ws, block_fence, 100);
+            const uint32_t err = GetLastError();
+            mesa_loge("NVXSTALL wait ok=%d why=%d err=%u token=%u features=%x ws=%p",
+                      ok, g_nvx_wait_why, err, (unsigned)block_ws->ClientToken,
+                      (unsigned)block_ws->caps.Features, (void *)block_ws);
+            mesa_loge("NVXSTALL esc err=%u ret=%u h=%x code=%x",
+                      g_nvx_esc_err, g_nvx_esc_ret, g_nvx_esc_h, g_nvx_esc_code);
+         }
+      }
       if (block_fence) {
          /* Block in the miniport on the GPU fence (bounded by the timeout). */
          uint64_t left_ms = (abs_timeout_ns - now) / 1000000u;
-         (void)nvx_fence_retired(block_ws, block_fence,
-                                 (uint32_t)MIN2(MAX2(left_ms, 1u), 1000u));
+         /* A rejected wait returns at once: sleep so the retry loop cannot
+          * starve a single-CPU guest. */
+         if (!nvx_fence_retired(block_ws, block_fence,
+                                (uint32_t)MIN2(MAX2(left_ms, 1u), 1000u)))
+            os_time_sleep(1000);
          continue;
       }
       /* Waiting for a CPU signal or a not-yet-submitted point. */

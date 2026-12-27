@@ -113,6 +113,28 @@ static unsigned nvx_present_width;
 static unsigned nvx_present_height;
 static enum pipe_format nvx_present_format;
 
+/* Under DWM composition a window shows its redirected surface, so a GPU copy
+ * straight to the screen is painted over and the window stays blank. Present
+ * through GDI then. dwmapi.dll does not exist before Vista. */
+static bool
+nvx_dwm_composing(void)
+{
+   typedef HRESULT (WINAPI *enabled_fn)(BOOL *);
+   static enabled_fn enabled;
+   static bool looked;
+   BOOL on = FALSE;
+   /* The compositor's own frames are what reaches the screen. */
+   if (GetModuleHandleA("dwm.exe"))
+      return false;
+   if (!looked) {
+      HMODULE dwm = LoadLibraryA("dwmapi.dll");
+      if (dwm)
+         enabled = (enabled_fn)(void *)GetProcAddress(dwm, "DwmIsCompositionEnabled");
+      looked = true;
+   }
+   return enabled && SUCCEEDED(enabled(&on)) && on;
+}
+
 static bool
 nvx_wgl_present_gpu(struct pipe_screen *screen, struct pipe_context *ctx,
                     struct pipe_resource *res, HDC hDC)
@@ -441,12 +463,13 @@ wgl_present(struct pipe_screen *screen,
             HDC hDC)
 {
    { static volatile LONG n; if (InterlockedIncrement(&n) <= 3) nvx_present_trace(use_nouveau ? "wgl_present: use_nouveau=1" : "wgl_present: use_nouveau=0"); }
+   const bool composing = nvx_dwm_composing();
 #ifdef NVX_ENABLE_ZINK
-   if (use_nouveau && !memcmp(screen->get_name(screen), "zink", 4) &&
+   if (!composing && use_nouveau && !memcmp(screen->get_name(screen), "zink", 4) &&
        nvx_zink_present_gpu(screen, ctx, res, hDC))
       return;
 #endif
-   if (use_nouveau && memcmp(screen->get_name(screen), "zink", 4) &&
+   if (!composing && use_nouveau && memcmp(screen->get_name(screen), "zink", 4) &&
        nvx_wgl_present_gpu(screen, ctx, res, hDC))
       return;
 

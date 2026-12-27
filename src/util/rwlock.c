@@ -26,17 +26,8 @@ int u_rwlock_init(struct u_rwlock *rwlock)
    if (!state)
       return -1;
    InitializeCriticalSection(&state->guard);
-   state->readers_done = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
-   state->writers_done = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
-   if (!state->readers_done || !state->writers_done) {
-      if (state->readers_done)
-         CloseHandle(state->readers_done);
-      if (state->writers_done)
-         CloseHandle(state->writers_done);
-      DeleteCriticalSection(&state->guard);
-      free(state);
-      return -1;
-   }
+   /* Semaphores are created only while a thread waits: most locks are never
+    * contended, and native SRW locks hold no handle. */
    rwlock->rwlock.Ptr = state;
 #else
    InitializeSRWLock((PSRWLOCK)(&rwlock->rwlock));
@@ -53,8 +44,12 @@ int u_rwlock_destroy(struct u_rwlock *rwlock)
 #if defined(NVX_XP_WIN32_SHIMS)
    nvx_xp_rwlock_state *state = (nvx_xp_rwlock_state *)rwlock->rwlock.Ptr;
    if (state) {
-      CloseHandle(state->readers_done);
-      CloseHandle(state->writers_done);
+      /* Win9x can treat handle value 0 as a real handle: never close an
+       * empty slot. */
+      if (state->readers_done)
+         CloseHandle(state->readers_done);
+      if (state->writers_done)
+         CloseHandle(state->writers_done);
       DeleteCriticalSection(&state->guard);
       free(state);
       rwlock->rwlock.Ptr = NULL;

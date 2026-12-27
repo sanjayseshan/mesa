@@ -1617,6 +1617,11 @@ NvxWinsysNvkExec(NVX_WINSYS_DEVICE *device, uint32_t channel, uint32_t count,
    return 1;
 }
 
+/* Why the last fence wait returned 0 (stall diagnostics). */
+int g_nvx_wait_why;
+/* TEMP stall diagnosis: last failed escape (Win9x transport). */
+unsigned g_nvx_esc_err, g_nvx_esc_ret, g_nvx_esc_h, g_nvx_esc_code;
+
 int
 NvxWinsysNvkWait(NVX_WINSYS_DEVICE *device, uint32_t channel, uint64_t fence,
                  uint32_t timeout_ms)
@@ -1628,7 +1633,7 @@ NvxWinsysNvkWait(NVX_WINSYS_DEVICE *device, uint32_t channel, uint64_t fence,
    if (!nvx_winsys_ready(device) || !fence || timeout_ms > 30000U ||
        !device->ClientToken ||
        !(device->caps.Features & NVX_3D_FEATURE_NVK_EXEC))
-      return 0;
+      { g_nvx_wait_why = 1; return 0; }
    /* Fences from one channel retire in order; reuse the shared cache. */
    if (fence <= device->CompletedFence)
       return 1;
@@ -1640,12 +1645,13 @@ NvxWinsysNvkWait(NVX_WINSYS_DEVICE *device, uint32_t channel, uint64_t fence,
    request.TimeoutMs = timeout_ms;
    memset(&result, 0, sizeof(result));
    if (!device->escape(device->opaque, NVX_ESCAPE_3D_NVK_WAIT,
-                       sizeof(request), &request, sizeof(result), &result) ||
-       result.Size != sizeof(result) ||
+                       sizeof(request), &request, sizeof(result), &result))
+      { g_nvx_wait_why = 2; return 0; }
+   if (result.Size != sizeof(result) ||
        result.Version != NVX_3D_ABI_VERSION ||
        result.Status != NVX_3D_STATUS_SUCCESS ||
        result.FenceValue != fence)
-      return 0;
+      { g_nvx_wait_why = 3; return 0; }
    if (fence > device->CompletedFence)
       device->CompletedFence = fence;
    return 1;

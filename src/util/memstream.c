@@ -96,10 +96,14 @@ u_memstream_close(struct u_memstream *mem)
 
 #ifdef _WIN32
    u_memstream_update_buffer(mem);
-   remove(mem->temp);
 #endif
 
    fclose(f);
+
+#ifdef _WIN32
+   /* Windows cannot delete an open file, so remove it only after closing. */
+   remove(mem->temp);
+#endif
 }
 
 int

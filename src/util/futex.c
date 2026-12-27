@@ -222,7 +222,11 @@ int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
    bucket->waiters = &waiter;
    LeaveCriticalSection(&bucket->lock);
 
-   result = WaitForSingleObject(waiter.event, nvx_xp_futex_timeout(timeout));
+   /* A futex may wake spuriously, so wait in slices: callers re-check the
+    * value, and a lost wake costs one slice instead of hanging. */
+   const DWORD full = nvx_xp_futex_timeout(timeout);
+   const DWORD slice = full > 100 ? 100 : full;
+   result = WaitForSingleObject(waiter.event, slice);
    EnterCriticalSection(&bucket->lock);
    link = &bucket->waiters;
    while (*link && *link != &waiter) link = &(*link)->next;
@@ -231,6 +235,14 @@ int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
    LeaveCriticalSection(&bucket->lock);
    CloseHandle(waiter.event);
    if (result == WAIT_OBJECT_0 || was_signaled) return 0;
+   if (result == WAIT_TIMEOUT && slice < full) {
+      static volatile LONG slices;
+      if (InterlockedCompareExchange((volatile LONG *)addr, 0, 0) != value)
+         OutputDebugStringA("NVXFUTEX lost wake: value changed, no signal\n");
+      else if (InterlockedIncrement((LONG *)&slices) % 100 == 0)
+         OutputDebugStringA("NVXFUTEX still waiting (100 slices)\n");
+      return 0;
+   }
    if (result == WAIT_TIMEOUT) return ETIMEDOUT;
    return -1;
 }
