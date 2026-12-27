@@ -34,7 +34,7 @@
  * addresses and the miniport's NVK_EXEC rejects anything higher. */
 #define NVKMD_NVX_HEAP_START ((uint64_t)1 << 32)
 #define NVKMD_NVX_HEAP_END   ((uint64_t)1 << 40)
-#define NVKMD_NVX_HEAP_SIZE  ((uint64_t)32 << 30)
+#define NVKMD_NVX_HEAP_SIZE  ((uint64_t)8 << 30)
 #define NVKMD_NVX_PAGE       ((uint32_t)4096)
 
 /* RM classes / flags used below (from OpenRM headers) */
@@ -71,6 +71,9 @@ _Static_assert(sizeof(struct nvx_rm_mem_alloc_params) == 120, "NV_MEMORY_ALLOCAT
 #define NVX_OS46_FLAGS_PAGE_SIZE_4KB     (1u << 8)
 #define NVX_OS32_ALLOC_FLAGS_VIRTUAL     0x00080000u
 #define NVX_OS32_ALLOC_FLAGS_USE_BEGIN_END 0x00020000u
+/* NVOS32_ALLOC_FLAGS_LAZY: do not pin page tables for the reservation; RM allocates them
+ * when ranges are mapped and frees them on unmap (as nouveau's VM_BIND does on Linux). */
+#define NVX_OS32_ALLOC_FLAGS_LAZY        0x00000400u
 #define NVX_RM_CLASS_NV50_MEMORY_VIRTUAL 0x50a0
 #define NVX_OS46_FLAGS_PAGE_KIND_VIRTUAL (1u << 3)
 #define NVX_OS32_TYPE_DEPTH              1u
@@ -138,7 +141,7 @@ ws(struct nvkmd_dev *d) { return nvkmd_nvx_dev(d)->ws; }
 
 /* Debug: CPU-mapped memories by GPU VA, so the first submitted pushes can be
  * dumped to C:\nvx_push.bin and decoded on the host. */
-#define NVX_MAPPED_TRACK 64
+#define NVX_MAPPED_TRACK 4096
 static struct { uint64_t va, size; uint64_t cpu; } nvx_mapped[NVX_MAPPED_TRACK];
 static unsigned nvx_mapped_next;
 
@@ -176,6 +179,71 @@ nvx_dump_push(uint64_t va, uint32_t bytes)
    nvx_nvk_log("push dump: VA not CPU-mapped >>12", (long)(va >> 12), (long)bytes);
 }
 
+
+
+/* Opt-in (C:\nvx_pushring.txt): keep the last submitted pushbuffers and write
+ * them to C:\nvx_pushring.bin on the first fence timeout, so a GPU hang can
+ * be decoded offline. */
+#define NVX_RING_N 8
+#define NVX_RING_MAX (256u * 1024u)
+static struct { uint64_t va; uint32_t bytes, seq; uint8_t *data; } nvx_ring[NVX_RING_N];
+static unsigned nvx_ring_next, nvx_ring_seq, nvx_ring_dumped;
+static int nvx_ring_enabled(void)
+{
+   static int en = -1;
+   if (en < 0) {
+      FILE *f = fopen("C:\\nvx_pushring.txt", "r");
+      en = f != NULL;
+      if (f) fclose(f);
+   }
+   return en;
+}
+static void
+nvx_ring_record(uint64_t va, uint32_t bytes)
+{
+   if (bytes > NVX_RING_MAX)
+      bytes = NVX_RING_MAX;
+   for (unsigned i = 0; i < NVX_MAPPED_TRACK; i++) {
+      if (!nvx_mapped[i].cpu || va < nvx_mapped[i].va ||
+          va + bytes > nvx_mapped[i].va + nvx_mapped[i].size)
+         continue;
+      unsigned k = nvx_ring_next++ % NVX_RING_N;
+      if (!nvx_ring[k].data)
+         nvx_ring[k].data = malloc(NVX_RING_MAX);
+      if (!nvx_ring[k].data)
+         return;
+      memcpy(nvx_ring[k].data,
+             (const void *)(uintptr_t)(nvx_mapped[i].cpu + (va - nvx_mapped[i].va)), bytes);
+      nvx_ring[k].va = va; nvx_ring[k].bytes = bytes; nvx_ring[k].seq = ++nvx_ring_seq;
+      return;
+   }
+   /* Not CPU-mapped: record the address alone. */
+   unsigned k = nvx_ring_next++ % NVX_RING_N;
+   nvx_ring[k].va = va; nvx_ring[k].bytes = 0; nvx_ring[k].seq = ++nvx_ring_seq;
+}
+static void
+nvx_ring_flush(void)
+{
+   if (!nvx_ring_enabled() || nvx_ring_dumped)
+      return;
+   nvx_ring_dumped = 1;
+   FILE *f = fopen("C:\\nvx_pushring.bin", "wb");
+   if (!f)
+      return;
+   for (unsigned n = 0; n < NVX_RING_N; n++) {
+      unsigned k = (nvx_ring_next + n) % NVX_RING_N;
+      if (!nvx_ring[k].seq)
+         continue;
+      uint32_t hdr[4] = { 0x474e4952u /* RING */, (uint32_t)nvx_ring[k].va,
+                          (uint32_t)(nvx_ring[k].va >> 32), nvx_ring[k].bytes };
+      uint32_t seq = nvx_ring[k].seq;
+      fwrite(hdr, sizeof(hdr), 1, f);
+      fwrite(&seq, 4, 1, f);
+      if (nvx_ring[k].bytes && nvx_ring[k].data)
+         fwrite(nvx_ring[k].data, 1, nvx_ring[k].bytes, f);
+   }
+   fclose(f);
+}
 
 extern volatile uint32_t NvxWinsysLastRmAllocStatus, NvxWinsysLastRmAllocClass;
 
@@ -645,6 +713,8 @@ nvx_fence_retired(struct NVX_WINSYS_DEVICE *w, uint64_t fence, uint32_t timeout_
       unsigned long long t0 = nvx_prof_begin();
       bool r = NvxWinsysNvkWait(w, 0, fence, timeout_ms) != 0;
       nvx_prof_end(NVXP_FENCE, t0);
+      if (!r && timeout_ms)
+         nvx_ring_flush();
       return r;
    }
 }
@@ -879,6 +949,9 @@ nvx_ctx_exec(struct nvkmd_ctx *_c, struct vk_object_base *log_obj,
          .flags = (execs[i].incomplete ? 1 : 0) |
                   (execs[i].no_prefetch ? 2 : 0),
       };
+   if (nvx_ring_enabled())
+      for (uint32_t i = 0; i < count; i++)
+         nvx_ring_record(e[i].addr, e[i].size_B);
    if (nvx_nvk_log_enabled()) {
       nvx_nvk_log("exec count/first_va", (long)count, count ? (long)e[0].addr : 0);
       for (uint32_t i = 0; i < count; i++)
@@ -926,6 +999,7 @@ nvx_ctx_sync(struct nvkmd_ctx *_c, struct vk_object_base *log_obj)
        NvxWinsysNvkWait(ws(_c->dev), c->channel, c->last_fence, 10000);
    nvx_prof_end(NVXP_SYNC, nvxp_t0);
    if (!nvxp_ok) {
+      nvx_ring_flush();
       nvx_nvk_log("sync wait FAILED fence", (long)c->last_fence, 0);
       return vk_error(log_obj, VK_ERROR_DEVICE_LOST);
    }
