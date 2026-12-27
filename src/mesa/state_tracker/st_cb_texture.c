@@ -3824,3 +3824,13 @@ st_TexturePageCommitment(struct gl_context *ctx,
       return;
    }
 }
+
+/* NVX (WDDM shared surfaces): the pipe resource behind a GL texture of the current context. */
+struct pipe_resource *st_nvx_texture_resource(struct st_context *st, unsigned name, struct pipe_context **pipe);
+struct pipe_resource *
+st_nvx_texture_resource(struct st_context *st, unsigned name, struct pipe_context **pipe)
+{
+   struct gl_texture_object *tex = _mesa_lookup_texture(st->ctx, name);
+   *pipe = st->pipe;
+   return tex ? tex->pt : NULL;
+}

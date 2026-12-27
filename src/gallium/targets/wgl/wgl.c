@@ -41,6 +41,13 @@
 #include "util/u_debug.h"
 #include "stw_winsys.h"
 #include "stw_device.h"
+#include "stw_context.h"
+/* Mesa's core headers cannot be included next to windows.h: the texture lookup lives in st_cb_texture.c. */
+struct st_context;
+extern struct pipe_resource *st_nvx_texture_resource(struct st_context *st, unsigned name, struct pipe_context **pipe);
+#include "util/format/u_format.h"
+#include "util/u_math.h"
+#include "util/u_memory.h"
 #include "gdi/gdi_sw_winsys.h"
 #include "pipe/p_screen.h"
 #include "pipe/p_context.h"
@@ -357,6 +364,113 @@ nvx_zink_present_gpu(struct pipe_screen *screen, struct pipe_context *ctx,
    }
 done:
    InterlockedExchange(&nvx_present_busy, 0);
+   return ok;
+}
+
+/* Surfaces shared between processes (WDDM: DWM and the windows it composes). Each side holds a linear GART buffer
+ * registered with the miniport; textures are copied to and from it on the GPU, and the miniport's copy engine moves
+ * data between two processes' buffers. No pixel is touched by the CPU. */
+struct nvx_share {
+   struct pipe_resource *buf;
+   uint64_t mem, id, token;
+   unsigned width, height;
+};
+
+__declspec(dllexport) void *WINAPI NvxWglShareCreate(unsigned width, unsigned height, uint64_t *id, uint64_t *token);
+__declspec(dllexport) void WINAPI NvxWglShareDestroy(void *share);
+__declspec(dllexport) int WINAPI NvxWglShareCopy(void *share, unsigned texture, unsigned level, int to_share);
+
+__declspec(dllexport) void WINAPI
+NvxWglShareDestroy(void *share)
+{
+   struct nvx_share *s = share;
+   if (!s)
+      return;
+   if (s->id && nvx_zp_release)
+      nvx_zp_release(s->mem, s->id);
+   if (s->buf)
+      pipe_resource_reference(&s->buf, NULL);
+   FREE(s);
+}
+
+__declspec(dllexport) void *WINAPI
+NvxWglShareCreate(unsigned width, unsigned height, uint64_t *id, uint64_t *token)
+{
+   struct pipe_screen *screen = stw_dev ? stw_dev->screen : NULL;
+   struct pipe_resource templ;
+   struct nvx_share *s;
+   uint64_t offset = 1;
+   HMODULE nvk = GetModuleHandleA("nvx_nvk.dll");
+
+   if (!screen || !nvk || !width || !height || width > 8192 || height > 8192 || !id || !token)
+      return NULL;
+   if (!nvx_zp_import) {
+      nvx_zp_import = (nvx_nvk_import_fn)GetProcAddress(nvk, "nvx_nvk_present_import");
+      nvx_zp_release = (nvx_nvk_release_fn)GetProcAddress(nvk, "nvx_nvk_present_release");
+   }
+   if (!nvx_zp_import || !nvx_zp_release)
+      return NULL;
+   s = CALLOC_STRUCT(nvx_share);
+   if (!s)
+      return NULL;
+   memset(&templ, 0, sizeof(templ));
+   templ.target = PIPE_BUFFER;
+   templ.format = PIPE_FORMAT_R8_UNORM;
+   /* >= 2 MiB keeps the buffer out of Zink's slabs: a dedicated allocation the miniport can import whole. */
+   templ.width0 = MAX2(width * 4u * height, 4u << 20);
+   templ.height0 = templ.depth0 = templ.array_size = 1;
+   templ.usage = PIPE_USAGE_STAGING;
+   templ.bind = PIPE_BIND_LINEAR;
+   s->buf = screen->resource_create(screen, &templ);
+   if (!s->buf || !nvx_zink_resource_vkmem(s->buf, &s->mem, &offset) || offset ||
+       !nvx_zp_import(s->mem, &s->id, &s->token)) {
+      nvx_present_trace("shared surface: buffer create/import failed");
+      s->id = 0;
+      NvxWglShareDestroy(s);
+      return NULL;
+   }
+   s->width = width;
+   s->height = height;
+   *id = s->id;
+   *token = s->token;
+   return s;
+}
+
+/* Needs the GL context that owns the texture to be current (the caller runs inside wined3d). */
+__declspec(dllexport) int WINAPI
+NvxWglShareCopy(void *share, unsigned texture, unsigned level, int to_share)
+{
+   struct nvx_share *s = share;
+   struct stw_context *stw = stw_current_context();
+   struct pipe_screen *screen = stw_dev ? stw_dev->screen : NULL;
+   struct pipe_context *ctx = NULL;
+   struct pipe_fence_handle *fence = NULL;
+   struct pipe_box box;
+   struct pipe_resource *res;
+   int ok = 1;
+
+   if (!s || !stw || !stw->st || !screen)
+      return 0;
+   res = st_nvx_texture_resource(stw->st, texture, &ctx);
+   if (!res || level > res->last_level || util_format_get_blocksize(res->format) != 4 ||
+       u_minify(res->width0, level) < s->width || u_minify(res->height0, level) < s->height || res->nr_samples > 1)
+      return 0;
+   memset(&box, 0, sizeof(box));
+   box.width = s->width;
+   box.height = s->height;
+   box.depth = 1;
+   if (to_share)
+      ctx->resource_copy_region(ctx, s->buf, 0, 0, 0, 0, res, level, &box);
+   else
+      ctx->resource_copy_region(ctx, res, level, 0, 0, 0, s->buf, 0, &box);
+   if (to_share) {
+      /* Another process reads the buffer next: the copy must be done. */
+      ctx->flush(ctx, &fence, 0);
+      if (fence) {
+         ok = screen->fence_finish(screen, NULL, fence, OS_TIMEOUT_INFINITE);
+         screen->fence_reference(screen, &fence, NULL);
+      }
+   }
    return ok;
 }
 
