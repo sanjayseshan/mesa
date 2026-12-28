@@ -45,6 +45,7 @@ typedef struct NVX_WINSYS_DEVICE {
    uint32_t InitFailureOutputOperation;
    uint32_t InitFailureOutputApiBytes;
    uint32_t InitFailureOutputReserved;
+   uint32_t OpenRmMemoryAllocParamsBytes; /* 535: 120; 620: 128 (numaNode) */
 } NVX_WINSYS_DEVICE;
 
 enum {

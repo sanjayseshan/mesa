@@ -3590,10 +3590,6 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
 
    screen->total_video_mem = get_video_mem(screen); nvx_zstage(__LINE__);
    screen->clamp_video_mem = screen->total_video_mem * 0.8; nvx_zstage(__LINE__);
-#ifdef _WIN32
-   if (GetVersion() & 0x80000000u)
-      screen->clamp_video_mem = MIN2(screen->clamp_video_mem, 96ull * 1024 * 1024);
-#endif
    if (!os_get_total_physical_memory(&screen->total_mem)) {
       if (!screen->driver_name_is_inferred)
          mesa_loge("ZINK: failed to get total physical memory");

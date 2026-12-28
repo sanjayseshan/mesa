@@ -623,7 +623,7 @@ nvk_cmd_invalidate_deps(struct nvk_cmd_buffer *cmd,
       }
    }
 
-   if (barriers & (NVK_BARRIER_INVALIDATE_SHADER_DATA &
+   if (barriers & (NVK_BARRIER_INVALIDATE_SHADER_DATA |
                    NVK_BARRIER_INVALIDATE_CONSTANT)) {
       P_IMMD(p, NVA097, INVALIDATE_SHADER_CACHES_NO_WFI, {
          .global_data = (barriers & NVK_BARRIER_INVALIDATE_SHADER_DATA) != 0,

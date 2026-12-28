@@ -1,7 +1,4 @@
 #include "zink_batch.h"
-#ifdef _WIN32
-#include <windows.h>
-#endif
 #include "zink_context.h"
 #include "zink_descriptors.h"
 #include "zink_kopper.h"
@@ -811,14 +808,7 @@ zink_end_batch(struct zink_context *ctx)
    struct zink_batch_state *bs;
 
    /* oom flushing is triggered to handle stupid piglit tests like streaming-texture-leak */
-#ifdef _WIN32
-   static int nvx_reap_threshold = -1;
-   if (nvx_reap_threshold < 0)
-      nvx_reap_threshold = (GetVersion() & 0x80000000u) ? 2 : 25;
-#else
-   const int nvx_reap_threshold = 25;
-#endif
-   if (ctx->oom_flush || ctx->batch_states_count > nvx_reap_threshold) {
+   if (ctx->oom_flush || ctx->batch_states_count > 25) {
       assert(!ctx->batch_states_count || ctx->batch_states);
       while (ctx->batch_states) {
          bs = ctx->batch_states;

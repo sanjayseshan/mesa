@@ -734,6 +734,10 @@ nvx_winsys_openrm_graphics_class(NVX_WINSYS_DEVICE *device)
    if (!params.NumClasses || params.NumClasses > listMax)
       return 0;
 
+   /* 620 also appends numaNode to NV_MEMORY_ALLOCATION_PARAMS. RM copies
+    * the native class size even for a smaller caller-supplied paramsSize. */
+   device->OpenRmMemoryAllocParamsBytes = listMax == 200 ? 128 : 120;
+
    for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
       for (j = 0; j < params.NumClasses; j++) {
          if (params.ClassList[j] == candidates[i]) {

@@ -56,8 +56,12 @@ struct nvx_rm_mem_alloc_params {
    uint64_t limit __attribute__((aligned(8)));
    uint64_t address __attribute__((aligned(8)));
    uint32_t ctagOffset, hVASpace, internalflags, tag;
+   int32_t numaNode;
 };
-_Static_assert(sizeof(struct nvx_rm_mem_alloc_params) == 120, "NV_MEMORY_ALLOCATION_PARAMS");
+_Static_assert(offsetof(struct nvx_rm_mem_alloc_params, numaNode) == 120,
+               "NV_MEMORY_ALLOCATION_PARAMS 535 prefix");
+_Static_assert(sizeof(struct nvx_rm_mem_alloc_params) == 128,
+               "NV_MEMORY_ALLOCATION_PARAMS 620");
 #define NVX_HEAP_OWNER_RM_CLIENT_GENERIC 0xDEAF000Cu
 #define NVX_OS32_TYPE_IMAGE              0u
 #define NVX_OS32_ALLOC_FLAGS_ALIGNMENT_FORCE 0x100u
@@ -69,6 +73,7 @@ _Static_assert(sizeof(struct nvx_rm_mem_alloc_params) == 120, "NV_MEMORY_ALLOCAT
 #define NVX_OS32_ATTR_COHERENCY_UNCACHED (0u << 29)
 #define NVX_OS32_ATTR_COHERENCY_WC       (2u << 29)
 #define NVX_OS32_ATTR_COHERENCY_CACHED   (1u << 29)
+#define NVX_OS46_FLAGS_CACHE_SNOOP_ENABLE (1u << 4)
 #define NVX_OS46_FLAGS_PAGE_SIZE_4KB     (1u << 8)
 #define NVX_OS32_ALLOC_FLAGS_VIRTUAL     0x00080000u
 #define NVX_OS32_ALLOC_FLAGS_USE_BEGIN_END 0x00020000u
@@ -329,6 +334,7 @@ nvx_alloc_mem(struct nvkmd_dev *dev, struct vk_object_base *log_obj,
    const uint64_t va_align_B = MAX2(align_B, NVKMD_NVX_PAGE);
    struct nvx_rm_mem_alloc_params ap;
    memset(&ap, 0, sizeof(ap));
+   ap.numaNode = -1;
    ap.owner = NVX_HEAP_OWNER_RM_CLIENT_GENERIC;
    ap.type = NVX_OS32_TYPE_IMAGE;
    ap.flags = NVX_OS32_ALLOC_FLAGS_ALIGNMENT_FORCE;
@@ -356,7 +362,7 @@ nvx_alloc_mem(struct nvkmd_dev *dev, struct vk_object_base *log_obj,
    ap.attr = base_attr | (legacy_caching ? legacy_coh : fast_coh);
    bool alloc_ok = NvxWinsysOpenRmAllocObject(w, w->OpenRmDeviceHandle,
           sysmem ? NVX_RM_CLASS_MEMORY_SYSTEM : NVX_RM_CLASS_MEMORY_LOCAL_USER,
-          &ap, sizeof(ap), &mem->rm_handle) && ap.size >= size_B;
+          &ap, w->OpenRmMemoryAllocParamsBytes, &mem->rm_handle) && ap.size >= size_B;
    if (!alloc_ok && !legacy_caching) {
       static unsigned s_fallback_logged;
       if (s_fallback_logged++ < 4)
@@ -365,6 +371,7 @@ nvx_alloc_mem(struct nvkmd_dev *dev, struct vk_object_base *log_obj,
          NvxWinsysOpenRmFreeObject(w, w->OpenRmDeviceHandle, mem->rm_handle);
       mem->rm_handle = 0;
       memset(&ap, 0, sizeof(ap));
+      ap.numaNode = -1;
       ap.owner = NVX_HEAP_OWNER_RM_CLIENT_GENERIC;
       ap.type = NVX_OS32_TYPE_IMAGE;
       ap.flags = NVX_OS32_ALLOC_FLAGS_ALIGNMENT_FORCE;
@@ -373,7 +380,7 @@ nvx_alloc_mem(struct nvkmd_dev *dev, struct vk_object_base *log_obj,
       ap.attr = base_attr | legacy_coh;
       alloc_ok = NvxWinsysOpenRmAllocObject(w, w->OpenRmDeviceHandle,
           sysmem ? NVX_RM_CLASS_MEMORY_SYSTEM : NVX_RM_CLASS_MEMORY_LOCAL_USER,
-          &ap, sizeof(ap), &mem->rm_handle) && ap.size >= size_B;
+          &ap, w->OpenRmMemoryAllocParamsBytes, &mem->rm_handle) && ap.size >= size_B;
    }
    if (!alloc_ok) {
       nvx_nvk_log("alloc_mem FAILED RM class/status", (long)NvxWinsysLastRmAllocClass,
@@ -467,10 +474,15 @@ nvx_va_bind_mem(struct nvkmd_va *_va, struct vk_object_base *log_obj,
    const uint64_t gpu = _va->addr + va_offset_B;
    /* The VA range (NV50_MEMORY_VIRTUAL reserved by RM for this device) is client
     * managed: map at exactly the address NVK chose. */
+   /* Match OpenRM's nvGpuOps mapping policy: sysmem mappings must snoop
+    * CPU caches. NVK exposes GART as HOST_COHERENT and writes upload/push
+    * buffers through cached CPU mappings; disabling snoops can leave the
+    * GPU reading stale data. RM ignores this flag for video memory. */
    if (!NvxWinsysOpenRmMapMemoryDmaAt(dev->ws, nvkmd_nvx_mem(mem)->rm_handle,
                                       va->rm_virt ? va->rm_virt : dev->vaspace_handle,
                                       mem_offset_B, range_B,
                                       NVX_OS46_FLAGS_PAGE_SIZE_4KB |
+                                      NVX_OS46_FLAGS_CACHE_SNOOP_ENABLE |
                                       (va->rm_virt ? NVX_OS46_FLAGS_PAGE_KIND_VIRTUAL : 0),
                                       gpu)) {
       nvx_nvk_log("va_bind FAILED va>>12/range kB", (long)(gpu >> 12), (long)(range_B >> 10));
@@ -542,6 +554,7 @@ nvx_alloc_va(struct nvkmd_dev *_dev, struct vk_object_base *log_obj,
       }
       struct nvx_rm_mem_alloc_params vp;
       memset(&vp, 0, sizeof(vp));
+      vp.numaNode = -1;
       vp.owner = NVX_HEAP_OWNER_RM_CLIENT_GENERIC;
       vp.type = type;
       vp.flags = NVX_OS32_ALLOC_FLAGS_VIRTUAL | NVX_OS32_ALLOC_FLAGS_ALIGNMENT_FORCE |
@@ -555,7 +568,7 @@ nvx_alloc_va(struct nvkmd_dev *_dev, struct vk_object_base *log_obj,
       vp.rangeHi = NVKMD_NVX_HEAP_END - 1;
       vp.hVASpace = dev->ws->OpenRmVaSpaceHandle;
       if (!NvxWinsysOpenRmAllocObject(dev->ws, dev->ws->OpenRmDeviceHandle,
-                                      NVX_RM_CLASS_NV50_MEMORY_VIRTUAL, &vp, sizeof(vp),
+                                      NVX_RM_CLASS_NV50_MEMORY_VIRTUAL, &vp, dev->ws->OpenRmMemoryAllocParamsBytes,
                                       &va->rm_virt) ||
           vp.size < size_B || !vp.offset || vp.offset + vp.size > NVKMD_NVX_HEAP_END ||
           (vp.offset & (MAX2(align_B, (uint64_t)NVKMD_NVX_PAGE) - 1))) {
@@ -1041,6 +1054,7 @@ nvx_create_dev(struct nvkmd_pdev *_pdev, struct vk_object_base *log_obj,
 
    struct nvx_rm_mem_alloc_params vp;
    memset(&vp, 0, sizeof(vp));
+   vp.numaNode = -1;
    vp.owner = NVX_HEAP_OWNER_RM_CLIENT_GENERIC;
    vp.type = NVX_OS32_TYPE_IMAGE;
    vp.flags = NVX_OS32_ALLOC_FLAGS_VIRTUAL | NVX_OS32_ALLOC_FLAGS_ALIGNMENT_FORCE |
@@ -1054,7 +1068,7 @@ nvx_create_dev(struct nvkmd_pdev *_pdev, struct vk_object_base *log_obj,
    vp.hVASpace = dev->ws->OpenRmVaSpaceHandle;
    nvx_nvk_log("create_dev: reserve VA GiB", (long)(NVKMD_NVX_HEAP_SIZE >> 30), 0);
    if (!NvxWinsysOpenRmAllocObject(dev->ws, dev->ws->OpenRmDeviceHandle,
-                                   NVX_RM_CLASS_NV50_MEMORY_VIRTUAL, &vp, sizeof(vp),
+                                   NVX_RM_CLASS_NV50_MEMORY_VIRTUAL, &vp, dev->ws->OpenRmMemoryAllocParamsBytes,
                                    &dev->vaspace_handle) ||
        vp.size < NVKMD_NVX_HEAP_SIZE || vp.offset < NVKMD_NVX_HEAP_START ||
        vp.offset + vp.size > NVKMD_NVX_HEAP_END) {

@@ -1075,6 +1075,23 @@ static void nvx_wgl_zlog(const char *msg, long v)
    fclose(f);
 }
 
+/* With one CPU (always so on Win9x), streamed geometry can be corrupted on
+ * the Zink/NVK path: seen in 3DMark03 on Win98 and 1-vCPU XP. Use Mesa's
+ * existing GL map synchronization option there. The underlying bug is not
+ * identified; an explicit user setting wins. */
+static void nvx_wgl_zink_compat(void)
+{
+   SYSTEM_INFO si;
+
+   GetSystemInfo(&si);
+   if (si.dwNumberOfProcessors > 1 ||
+       getenv("force_gl_map_buffer_synchronized"))
+      return;
+
+   _putenv("force_gl_map_buffer_synchronized=true");
+   nvx_wgl_zlog("single CPU: synchronized GL buffer maps", 1);
+}
+
 /* Crash logger for Zink bring-up: C:\nvx_crash.log gets the faulting
  * module+offset and stack words that point into nvxogl/nvx_nvk images
  * (resolve on the host with addr2line against the unstripped DLLs).  Uses a
@@ -1249,6 +1266,7 @@ static struct pipe_screen *nvx_try_zink_screen(const char *tag)
    s = zink_create_screen(NULL, NULL);
    nvx_wgl_zlog(s ? "zink_create_screen OK" : "zink_create_screen NULL (nvc0 fallback)", 0);
    if (s) {
+      nvx_wgl_zink_compat();
       /* Pin this ICD (nvx_nvk.dll keeps the reference taken above). Zink and
        * NVK start worker threads; an app that FreeLibrary()s d3d9/opengl32
        * mid-process (3DMark05 probes D3D9 then unloads it) would run Mesa's
